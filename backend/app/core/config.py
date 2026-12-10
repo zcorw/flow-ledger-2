@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from pydantic import Field, SecretStr, StringConstraints, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-GeminiModel = Annotated[
+AIModel = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
@@ -31,13 +31,10 @@ class Settings(BaseSettings):
     timezone: str = "Asia/Tokyo"
     backup_dir: str = "./backups"
     log_dir: str | None = None
-    receipt_ocr_provider: Literal["gemini", "openai"] = "gemini"
-    receipt_voice_provider: Literal["gemini", "openai"] = "gemini"
-    gemini_api_key: SecretStr = SecretStr("")
-    gemini_ocr_model: GeminiModel = "gemini-3.8-flash"
-    gemini_voice_model: GeminiModel = "gemini-3.8-flash"
-    openai_api_key: SecretStr = SecretStr("")
-    receipt_model: str = "gpt-6-luna"
+    ai_provider: Literal["gemini", "openai"] = "gemini"
+    ai_api_key: SecretStr = SecretStr("")
+    ocr_model: AIModel = "gemini-3.8-flash"
+    voice_correction_model: AIModel = "gemini-3.8-flash"
     receipt_timeout_seconds: float = Field(default=45, ge=1, le=50)
     receipt_requests_per_minute: int = Field(default=6, ge=1, le=30)
 

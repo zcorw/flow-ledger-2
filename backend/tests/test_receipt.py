@@ -54,8 +54,9 @@ def response_body(**changes):
 @pytest.fixture
 def provider(monkeypatch):
     settings = get_settings()
-    monkeypatch.setattr(settings, "receipt_ocr_provider", "openai")
-    monkeypatch.setattr(settings, "openai_api_key", SecretStr("synthetic-test-key"))
+    monkeypatch.setattr(settings, "ai_provider", "openai")
+    monkeypatch.setattr(settings, "ocr_model", "gpt-6-luna")
+    monkeypatch.setattr(settings, "ai_api_key", SecretStr("synthetic-test-key"))
     receipt._requests.clear()
     state = {"calls": [], "status": 200, "body": response_body(), "error": None}
 
@@ -78,7 +79,7 @@ def test_auth_header_and_configuration_block_upload_without_provider(client, pro
     assert client.post(URL, headers=HEADERS, content=synthetic_image()).status_code == 401
     bootstrap(client)
     assert client.post(URL, content=synthetic_image()).status_code == 400
-    monkeypatch.setattr(get_settings(), "openai_api_key", SecretStr(""))
+    monkeypatch.setattr(get_settings(), "ai_api_key", SecretStr(""))
     assert client.get(URL).json() == {"configured": False, "model": "gpt-6-luna"}
     assert client.post(URL, headers=HEADERS, content=synthetic_image()).status_code == 503
     assert provider["calls"] == []
@@ -97,7 +98,7 @@ def test_openai_contract_and_candidate_never_create_expenses(
     client, provider, monkeypatch, changes, model
 ):
     bootstrap(client)
-    monkeypatch.setattr(get_settings(), "receipt_model", model)
+    monkeypatch.setattr(get_settings(), "ocr_model", model)
     provider["body"] = response_body(**changes)
     assert client.get(URL).json() == {"configured": True, "model": model}
     assert provider["calls"] == []

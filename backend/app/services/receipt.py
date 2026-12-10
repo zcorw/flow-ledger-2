@@ -151,19 +151,15 @@ def _parse_response(body: dict) -> ReceiptCandidate:
 
 
 def receipt_configuration(settings: Settings) -> dict:
-    gemini = settings.receipt_ocr_provider == "gemini"
-    key = settings.gemini_api_key if gemini else settings.openai_api_key
     return {
-        "configured": bool(key.get_secret_value().strip()),
-        "model": settings.gemini_ocr_model if gemini else settings.receipt_model,
+        "configured": bool(settings.ai_api_key.get_secret_value().strip()),
+        "model": settings.ocr_model,
     }
 
 
 async def recognize_receipt(image: bytes, settings: Settings, user_id: str) -> ReceiptCandidate:
-    gemini = settings.receipt_ocr_provider == "gemini"
-    key = (
-        (settings.gemini_api_key if gemini else settings.openai_api_key).get_secret_value().strip()
-    )
+    gemini = settings.ai_provider == "gemini"
+    key = settings.ai_api_key.get_secret_value().strip()
     if not key:
         raise ApiError(503, "RECEIPT_NOT_CONFIGURED", "收据识别尚未配置，请联系管理员或手工录入")
     if not _slots.acquire(blocking=False):
@@ -174,7 +170,7 @@ async def recognize_receipt(image: bytes, settings: Settings, user_id: str) -> R
             async with asyncio.timeout(settings.receipt_timeout_seconds):
                 text = await generate_json(
                     key=key,
-                    model=settings.gemini_ocr_model,
+                    model=settings.ocr_model,
                     instructions=INSTRUCTIONS,
                     parts=[
                         {"text": "提取这张票据的单笔开销候选；不确定的字段留空。"},
@@ -190,7 +186,7 @@ async def recognize_receipt(image: bytes, settings: Settings, user_id: str) -> R
                 )
             return _candidate(ReceiptExtraction.model_validate_json(text))
         payload = {
-            "model": settings.receipt_model,
+            "model": settings.ocr_model,
             "store": False,
             "reasoning": {"effort": "low"},
             "max_output_tokens": 2000,

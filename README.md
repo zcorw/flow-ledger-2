@@ -31,23 +31,22 @@ The project centers on monthly asset snapshots and also supports independent dai
 
 ## Receipt OCR and voice analysis
 
-Daily expenses support manual entry and image-assisted filling. The backend defaults to the Google AI Studio Gemini API (`gemini-3.8-flash`) for receipt OCR and voice correction analysis. The existing OpenAI Responses implementation remains available; select each provider and Gemini model independently through environment variables. Glasses still use their existing speech-to-text service and send the resulting text for analysis.
+Daily expenses support manual entry and image-assisted filling. The backend defaults to the Google AI Studio Gemini API (`gemini-3.8-flash`) for receipt OCR and voice correction analysis. The existing OpenAI Responses implementation remains available. Both tasks share `AI_PROVIDER` and `AI_API_KEY`; `OCR_MODEL` and `VOICE_CORRECTION_MODEL` independently select their models, using the same variable names for either provider. Glasses still use their existing speech-to-text service and send the resulting text for analysis.
 
 Configure the root `.env` for local development or `deploy/.env.production` for production. Create a key in [Google AI Studio](https://aistudio.google.com/apikey) and replace the placeholder:
 
 ```dotenv
-RECEIPT_OCR_PROVIDER=gemini
-RECEIPT_VOICE_PROVIDER=gemini
-GEMINI_API_KEY=your-server-gemini-key
-GEMINI_OCR_MODEL=gemini-3.8-flash
-GEMINI_VOICE_MODEL=gemini-3.8-flash
+AI_PROVIDER=gemini
+AI_API_KEY=your-server-gemini-key
+OCR_MODEL=gemini-3.8-flash
+VOICE_CORRECTION_MODEL=gemini-3.8-flash
 RECEIPT_TIMEOUT_SECONDS=45
 RECEIPT_REQUESTS_PER_MINUTE=6
 ```
 
-Keys belong only in the backend environment, without a `VITE_` prefix. Without the selected provider's key, manual entry remains available and AI requests return a configuration error. Photos or voice transcripts are sent to the selected provider and may incur API charges. Originals and candidate fields remain privately archived; raw provider responses and audio are not stored. Review fields before explicitly saving; AI does not create expenses or change asset statistics.
+Keys belong only in the backend environment, without a `VITE_` prefix. Without `AI_API_KEY`, manual entry remains available and AI requests return a configuration error. Photos or voice transcripts are sent to the selected provider and may incur API charges. Originals and candidate fields remain privately archived; raw provider responses and audio are not stored. Review fields before explicitly saving; AI does not create expenses or change asset statistics.
 
-To use the retained OpenAI implementation, set `RECEIPT_OCR_PROVIDER=openai` and/or `RECEIPT_VOICE_PROVIDER=openai`, with `OPENAI_API_KEY` and the existing `RECEIPT_MODEL=gpt-6-luna`. There is no automatic cross-provider fallback. An existing OpenAI deployment must explicitly select `openai` if it has not configured Gemini yet.
+To use OpenAI, set `AI_PROVIDER=openai`, put the OpenAI key in `AI_API_KEY`, and select OpenAI models in `OCR_MODEL` and `VOICE_CORRECTION_MODEL` (for example, the retained `gpt-6-luna` model). The old provider-specific variables and `RECEIPT_MODEL` are no longer read; migrate existing environment files to these four variables. There is no automatic provider fallback.
 
 After changing configuration, recreate the local backend with `docker compose up -d --build --no-deps --force-recreate backend`, or restart the Python process. The provider change needs no database migration or new glasses package. See [configuration, production commands, validation and privacy](docs/receipt-ai-providers.md).
 

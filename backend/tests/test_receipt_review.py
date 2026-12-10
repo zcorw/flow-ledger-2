@@ -113,8 +113,9 @@ def test_provider_uses_structured_text_only_and_never_retries(rig, monkeypatch):
     import asyncio
 
     settings = get_settings()
-    monkeypatch.setattr(settings, "receipt_voice_provider", "openai")
-    monkeypatch.setattr(settings, "openai_api_key", SecretStr("synthetic-key"))
+    monkeypatch.setattr(settings, "ai_provider", "openai")
+    monkeypatch.setattr(settings, "voice_correction_model", "gpt-test-voice")
+    monkeypatch.setattr(settings, "ai_api_key", SecretStr("synthetic-key"))
     calls = []
 
     def handle(request):
@@ -142,6 +143,7 @@ def test_provider_uses_structured_text_only_and_never_retries(rig, monkeypatch):
     )
     assert asyncio.run(review.infer_patch({"transcript": "42"}, settings, "test")).amount == "42"
     assert len(calls) == 1 and calls[0]["store"] is False
+    assert calls[0]["model"] == "gpt-test-voice"
     assert calls[0]["text"]["format"]["strict"] is True
     assert "input_image" not in json.dumps(calls)
 

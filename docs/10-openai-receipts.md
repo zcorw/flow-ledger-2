@@ -1,12 +1,12 @@
 # OpenAI 收据识别
 
-本文保留 OpenAI 实现的说明。当前默认使用 Gemini，完整双服务商配置见 [AI 服务配置](receipt-ai-providers.zh-CN.md)（[English](receipt-ai-providers.md)）。使用本文 OCR 实现时，必须设置 `RECEIPT_OCR_PROVIDER=openai`；语音解析独立使用 `RECEIPT_VOICE_PROVIDER=openai`。原有 `OPENAI_API_KEY` 和 `RECEIPT_MODEL` 保持有效。
+本文保留 OpenAI 实现的说明。当前默认使用 Gemini，统一配置见 [AI 服务配置](receipt-ai-providers.zh-CN.md)（[English](receipt-ai-providers.md)）。使用本文实现时设置 `AI_PROVIDER=openai`，在 `AI_API_KEY` 填写 OpenAI 密钥，并分别设置 `OCR_MODEL` 和 `VOICE_CORRECTION_MODEL`。
 
 本次替换将浏览器 Tesseract 日英 OCR 与规则解析改为后端 OpenAI Responses API。每次只提取一张票据的一笔开销候选：金额、消费日期、币种、商户和需核对事项。分类仍由用户选择。识别不自动记账，原有人工核对、重复提醒和保存幂等机制保持有效，无新增数据库迁移。旧的 Worker、模型复制脚本、前端依赖和已生成的本地模型资源已移除。
 
 ## 模型与配置
 
-默认模型 `gpt-6-luna`。截至 2026-11-05，OpenAI Docs 将其列为面向成本敏感任务的模型，支持图片输入、Responses API 和 Structured Outputs。标准短上下文价格为每百万输入 token 0.10 美元、输出 token 0.50 美元。图片会计入输入 token，推理 token 也可能计入输出费用；不能用文件大小推算单张固定费用。价格和账号可用性以平台为准，未验证当前账号的实际模型权限。
+OpenAI 配置示例使用原有模型 `gpt-6-luna`。截至 2026-11-05，OpenAI Docs 将其列为面向成本敏感任务的模型，支持图片输入、Responses API 和 Structured Outputs。标准短上下文价格为每百万输入 token 0.10 美元、输出 token 0.50 美元。图片会计入输入 token，推理 token 也可能计入输出费用；不能用文件大小推算单张固定费用。价格和账号可用性以平台为准，未验证当前账号的实际模型权限。
 
 ### 创建 API 密钥
 
@@ -17,17 +17,20 @@
 将以下配置写入本地开发使用的根目录 `.env`，或生产部署使用的 `deploy/.env.production`。将占位文字替换为实际密钥。
 
 ```dotenv
-RECEIPT_OCR_PROVIDER=openai
-OPENAI_API_KEY=在此设置你自己的服务端项目密钥
-RECEIPT_MODEL=gpt-6-luna
+AI_PROVIDER=openai
+AI_API_KEY=在此设置你自己的服务端项目密钥
+OCR_MODEL=gpt-6-luna
+VOICE_CORRECTION_MODEL=gpt-6-luna
 RECEIPT_TIMEOUT_SECONDS=45
 RECEIPT_REQUESTS_PER_MINUTE=6
 ```
 
 | 配置项 | 默认值 | 用途和取值范围 |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | 空 | 服务端 API 密钥，填写后启用图片上传入口 |
-| `RECEIPT_MODEL` | `gpt-6-luna` | 收据识别模型，需支持图片输入、Responses API、严格 JSON Schema 和 `reasoning.effort=low` |
+| `AI_PROVIDER` | `gemini` | 使用本文 OpenAI 实现时明确设置为 `openai` |
+| `AI_API_KEY` | 空 | 服务端 API 密钥，填写后启用图片上传入口 |
+| `OCR_MODEL` | `gemini-3.8-flash` | OpenAI 示例填写 `gpt-6-luna`；收据识别模型，需支持图片输入、Responses API、严格 JSON Schema 和 `reasoning.effort=low` |
+| `VOICE_CORRECTION_MODEL` | `gemini-3.8-flash` | OpenAI 语音修正模型，示例填写 `gpt-6-luna` |
 | `RECEIPT_TIMEOUT_SECONDS` | `45` | 单次识别的服务端超时秒数，范围为 1–50 |
 | `RECEIPT_REQUESTS_PER_MINUTE` | `6` | 单个后端进程内每用户每分钟的请求上限，范围为 1–30 |
 
@@ -80,7 +83,7 @@ fetch('/api/v1/expenses/receipt-recognition', { credentials: 'same-origin' })
   .then(console.log);
 ```
 
-返回 `{"configured": true, "model": "gpt-6-luna"}` 表示后端读取到了非空密钥，当前配置的模型为 `gpt-6-luna`。`model` 随 `RECEIPT_MODEL` 配置变化，也会显示在“记录开销”的图片识别区域。该检查只读取本地配置，密钥有效性、模型权限和额度需要通过实际识别确认。选择一张脱敏 PNG/JPEG 图片进行识别会调用付费 API，完成后对照原图检查金额、日期、币种和商户。
+返回 `{"configured": true, "model": "gpt-6-luna"}` 表示后端读取到了非空密钥，当前配置的模型为 `gpt-6-luna`。`model` 随 `OCR_MODEL` 配置变化，也会显示在“记录开销”的图片识别区域。该检查只读取本地配置，密钥有效性、模型权限和额度需要通过实际识别确认。选择一张脱敏 PNG/JPEG 图片进行识别会调用付费 API，完成后对照原图检查金额、日期、币种和商户。
 
 | 状态或错误码 | 排查方式 |
 | --- | --- |
@@ -91,7 +94,7 @@ fetch('/api/v1/expenses/receipt-recognition', { credentials: 'same-origin' })
 | `RECEIPT_TIMEOUT` / `RECEIPT_CONNECTION` | 检查后端到 `api.openai.com:443` 的网络连接和超时设置 |
 | `RECEIPT_PROVIDER_ERROR` / `RECEIPT_INVALID_RESULT` | 核对模型是否满足上表中的接口能力要求，再检查上游服务状态或换图重试 |
 
-没有密钥时，界面禁用图片识别并提示配置；手工记账仍可使用。密钥错误、额度不足、模型不可用时返回可理解的错误，不泄露上游响应或密钥，不悄悄更换模型。`RECEIPT_MODEL` 为管理员配置，修改前须确认目标支持图片、严格 JSON schema、`reasoning.effort=low` 和 Responses API。
+没有密钥时，界面禁用图片识别并提示配置；手工记账仍可使用。密钥错误、额度不足、模型不可用时返回可理解的错误，不泄露上游响应或密钥，不悄悄更换模型。`OCR_MODEL` 为管理员配置，修改前须确认目标支持图片、严格 JSON schema、`reasoning.effort=low` 和 Responses API。
 
 ## 识别与费用边界
 

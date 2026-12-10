@@ -38,19 +38,18 @@ printf '%s' '<PAT>' | docker login ghcr.io -u '<GitHub 用户名>' --password-st
 
 ### Gemini 票据 OCR 与语音解析配置
 
-在 `deploy/.env.production` 中配置 Google AI Studio 服务端密钥；OCR 和语音修改解析可以独立切换服务商与模型。眼镜收音与语音转写沿用现有实现。
+在 `deploy/.env.production` 中使用统一的四项配置：`AI_PROVIDER` 指定两条链路共用的服务商，`AI_API_KEY` 填写该服务商密钥，`OCR_MODEL` 和 `VOICE_CORRECTION_MODEL` 分别指定模型。眼镜收音与语音转写沿用现有实现。
 
 ```dotenv
-RECEIPT_OCR_PROVIDER=gemini
-RECEIPT_VOICE_PROVIDER=gemini
-GEMINI_API_KEY=your-server-gemini-key
-GEMINI_OCR_MODEL=gemini-3.8-flash
-GEMINI_VOICE_MODEL=gemini-3.8-flash
+AI_PROVIDER=gemini
+AI_API_KEY=your-server-gemini-key
+OCR_MODEL=gemini-3.8-flash
+VOICE_CORRECTION_MODEL=gemini-3.8-flash
 RECEIPT_TIMEOUT_SECONDS=45
 RECEIPT_REQUESTS_PER_MINUTE=6
 ```
 
-保留原有 OpenAI 实现：将 `RECEIPT_OCR_PROVIDER` 和/或 `RECEIPT_VOICE_PROVIDER` 设置为 `openai`，并配置 `OPENAI_API_KEY`、`RECEIPT_MODEL`。未配置所选服务密钥时，不自动回退。生产 Compose 仅向后端传递这些变量，不向前端传递密钥。部署新代码后，修改配置可在项目根目录执行 `sh deploy/compose.sh up -d --no-deps --force-recreate backend`；自定义 `ENV_FILE` 时沿用该变量。新代码首次上线仍需正常构建并部署后端镜像。详见 [AI 配置](../docs/receipt-ai-providers.zh-CN.md)。
+保留原有 OpenAI 实现：将 `AI_PROVIDER` 设置为 `openai`，`AI_API_KEY` 填写 OpenAI 密钥，两种模型分别设置在 `OCR_MODEL`、`VOICE_CORRECTION_MODEL`（例如均为 `gpt-6-luna`）。旧的按服务商拆分变量及 `RECEIPT_MODEL` 不再读取，部署前需迁移环境文件。未配置统一密钥时，不自动回退。生产 Compose 仅向后端传递这些变量，不向前端传递密钥。部署新代码后，修改配置可在项目根目录执行 `sh deploy/compose.sh up -d --no-deps --force-recreate backend`；自定义 `ENV_FILE` 时沿用该变量。新代码首次上线仍需正常构建并部署后端镜像。详见 [AI 配置](../docs/receipt-ai-providers.zh-CN.md)。
 
 ## 2. 选择入口代理模式
 

@@ -5,13 +5,10 @@ from fastapi.testclient import TestClient
 
 os.environ["DATABASE_URL"] = "sqlite+pysqlite:///:memory:"
 os.environ["APP_ENV"] = "test"
-os.environ["OPENAI_API_KEY"] = ""
-os.environ["GEMINI_API_KEY"] = ""
-os.environ["RECEIPT_OCR_PROVIDER"] = "gemini"
-os.environ["RECEIPT_VOICE_PROVIDER"] = "gemini"
-os.environ["GEMINI_OCR_MODEL"] = "gemini-3.8-flash"
-os.environ["GEMINI_VOICE_MODEL"] = "gemini-3.8-flash"
-os.environ["RECEIPT_MODEL"] = "gpt-6-luna"
+os.environ["AI_PROVIDER"] = "gemini"
+os.environ["AI_API_KEY"] = ""
+os.environ["OCR_MODEL"] = "gemini-3.8-flash"
+os.environ["VOICE_CORRECTION_MODEL"] = "gemini-3.8-flash"
 os.environ["BOOTSTRAP_TOKEN"] = "test-bootstrap-token"
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough"
 

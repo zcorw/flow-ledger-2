@@ -1,51 +1,55 @@
-# 票据 OCR 与语音 AI 服务商
+# 票据 OCR 与语音 AI 统一配置
 
 [English](receipt-ai-providers.md) | [项目说明](../README.zh-CN.md)
 
-## 配置
+## 两家服务使用同一套配置
 
-票据图片识别和语音修改解析默认使用 Google AI Studio Gemini API，继续返回原有且经过校验的候选/修改结构。保留 OpenAI 代码，可通过配置切换。本次不替换眼镜的语音转写服务：语音修改只将转写文字发送给后端分析，不上传麦克风音频。
+票据 OCR 与语音修正解析共用一个服务商和一个 API Key，分别指定 OCR、语音修正模型，变量名不包含厂商名称。Gemini 和原有 OpenAI 实现均保留。眼镜沿用现有语音转写，后端分析转写文字，不上传麦克风音频。
 
-本地配置根目录 `.env`，生产配置 `deploy/.env.production`，两份示例均已包含相关变量。自定义部署环境文件时使用原有 `ENV_FILE` 路径。
+本地配置根目录 `.env`，生产配置 `deploy/.env.production`。自定义部署文件时沿用原有 `ENV_FILE` 路径。
 
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| `RECEIPT_OCR_PROVIDER` | `gemini` | 票据图片服务商：`gemini` 或 `openai` |
-| `RECEIPT_VOICE_PROVIDER` | `gemini` | 语音转写解析服务商：`gemini` 或 `openai` |
-| `GEMINI_API_KEY` | 空 | 仅后端使用的 Google AI Studio 密钥，两条 Gemini 链路共用 |
-| `GEMINI_OCR_MODEL` | `gemini-3.8-flash` | Gemini 票据模型，需支持图片输入和结构化 JSON |
-| `GEMINI_VOICE_MODEL` | `gemini-3.8-flash` | Gemini 转写解析模型，需支持文本及结构化 JSON |
-| `OPENAI_API_KEY` | 空 | 保留的 OpenAI 后端密钥 |
-| `RECEIPT_MODEL` | `gpt-6-luna` | 任一 OpenAI 链路使用的原有模型 |
+| `AI_PROVIDER` | `gemini` | OCR 与语音修正共用的服务商：`gemini` 或 `openai` |
+| `AI_API_KEY` | 空 | 所选服务商的后端密钥，两条链路共用 |
+| `OCR_MODEL` | `gemini-3.8-flash` | OCR 模型，需支持图片输入和结构化 JSON |
+| `VOICE_CORRECTION_MODEL` | `gemini-3.8-flash` | 语音修正模型，需支持文本输入和结构化 JSON |
 | `RECEIPT_TIMEOUT_SECONDS` | `45` | 共用请求超时，范围 1–50 秒 |
 | `RECEIPT_REQUESTS_PER_MINUTE` | `6` | 每用户请求额度，范围 1–30 |
 
-在 [Google AI Studio](https://aistudio.google.com/apikey) 创建密钥后配置：
+使用 Google AI Studio Gemini 时，在 [AI Studio](https://aistudio.google.com/apikey) 创建密钥并配置：
 
 ```dotenv
-RECEIPT_OCR_PROVIDER=gemini
-RECEIPT_VOICE_PROVIDER=gemini
-GEMINI_API_KEY=your-server-gemini-key
-GEMINI_OCR_MODEL=gemini-3.8-flash
-GEMINI_VOICE_MODEL=gemini-3.8-flash
-RECEIPT_TIMEOUT_SECONDS=45
-RECEIPT_REQUESTS_PER_MINUTE=6
+AI_PROVIDER=gemini
+AI_API_KEY=your-server-gemini-key
+OCR_MODEL=gemini-3.8-flash
+VOICE_CORRECTION_MODEL=gemini-3.8-flash
 ```
 
-模型配置填写模型名，不填写 URL 或 `models/` 路径。不支持的服务商、空模型名和路径/查询字符会在启动时拒绝。可用性与计费取决于所选 Google 项目。默认模型支持图片/文本输入和结构化输出，参见 [Google 模型文档](https://aistudio.google.com/docs/models/gemini-3.8-flash)。
-
-例如，OCR 使用 OpenAI，语音解析使用 Gemini：
+使用保留的 OpenAI 实现时，仍使用相同四个变量名：
 
 ```dotenv
-RECEIPT_OCR_PROVIDER=openai
-RECEIPT_VOICE_PROVIDER=gemini
-OPENAI_API_KEY=your-server-openai-key
-RECEIPT_MODEL=gpt-6-luna
-GEMINI_API_KEY=your-server-gemini-key
-GEMINI_VOICE_MODEL=gemini-3.8-flash
+AI_PROVIDER=openai
+AI_API_KEY=your-server-openai-key
+OCR_MODEL=gpt-6-luna
+VOICE_CORRECTION_MODEL=gpt-6-luna
 ```
 
-两个服务商均设置为 `openai` 可维持原有部署行为。各链路需要对应服务商的密钥；即使配置了 OpenAI 密钥，缺少 Gemini 密钥也不会替代使用。不自动重试或跨供应商回退。
+切换服务商时，同时填写该服务商的密钥和兼容模型。默认模型值面向 Gemini，仅修改为 OpenAI 服务商不会自动替换模型。填写模型名，不填写 URL 或 `models/` 路径。不支持的服务商、空模型名及路径/查询字符会在启动时拒绝。模型可用性和费用取决于所选服务商账号。
+
+## 迁移之前的配置
+
+旧变量不再读取，也不提供旧名别名或按厂商覆盖的模型/密钥配置。已有环境文件应在部署前更新：
+
+| 原变量 | 替换为 |
+| --- | --- |
+| `RECEIPT_OCR_PROVIDER`、`RECEIPT_VOICE_PROVIDER` | 选择一个共用的 `AI_PROVIDER` |
+| `GEMINI_API_KEY`、`OPENAI_API_KEY` | 将所选服务商密钥填入 `AI_API_KEY` |
+| `GEMINI_OCR_MODEL` | `OCR_MODEL` |
+| `GEMINI_VOICE_MODEL` | `VOICE_CORRECTION_MODEL` |
+| `RECEIPT_MODEL` | OpenAI 模式下明确配置 `OCR_MODEL` 和 `VOICE_CORRECTION_MODEL` 两项 |
+
+未填写 `AI_API_KEY` 时，AI 请求返回配置错误，手工录入继续可用。不自动跨服务商回退或重试。
 
 ## 生效与验证
 
@@ -61,16 +65,16 @@ docker compose up -d --build --no-deps --force-recreate backend
 sh deploy/compose.sh up -d --no-deps --force-recreate backend
 ```
 
-直接运行 Python 时重启后端进程。仅环境变量修改不需要重新构建前端、数据库迁移或新 Rokid Agent 资源包。首次上线本次代码时需要部署新后端镜像及包含服务商提示的新网站。
+直接运行 Python 时重启后端。仅环境变量修改不需要重新构建前端、数据库迁移或新 Rokid 资源包；首次上线代码仍需更新后端镜像。生产 Compose 仅将统一变量传给后端。
 
-登录后，`GET /api/v1/expenses/receipt-recognition` 返回是否 `configured` 以及所选 OCR `model`，不会调用付费 API 或泄露密钥。`configured=true` 仅表示已填入非空密钥，不代表已经验证服务权限；实际识别才能检查密钥、模型权限、额度和网络。
+登录后，`GET /api/v1/expenses/receipt-recognition` 返回 `configured` 和当前 `OCR_MODEL`，不会调用付费 API 或暴露 `AI_API_KEY`。`configured=true` 仅表示密钥非空，服务权限、额度与识别效果需要实际请求验证。
 
-`RECEIPT_NOT_CONFIGURED` 表示缺少所选服务商密钥；`RECEIPT_PROVIDER_CONFIG` 表示密钥/模型不可用或 Gemini 请求不受支持；`RECEIPT_PROVIDER_LIMIT` 表示额度或速率限制。网络异常、超时、拒绝、不完整或无效输出均返回脱敏错误，不应用部分修改、不自动创建开销。Gemini 与 OpenAI 共用现有两请求并发保护，OCR 和语音仍分别使用每用户限流桶。
+`RECEIPT_NOT_CONFIGURED` 表示缺少密钥，`RECEIPT_PROVIDER_CONFIG` 表示密钥/模型不可用或 Gemini 请求不受支持，`RECEIPT_PROVIDER_LIMIT` 表示额度/速率限制。网络、超时、拒绝、不完整和无效结果继续返回脱敏错误，不应用部分修改，不自动记账。两家服务均保留共用的两请求并发保护，OCR/语音分别按用户限流。
 
 ## 行为与数据
 
-Gemini 使用原生 [`generateContent` REST API](https://aistudio.google.com/api-reference/generate-content/generate-content)，输入内联规范化 JPEG 或转写文字，并要求 JSON Schema 输出。密钥仅通过 `x-goog-api-key` 请求头传递。不新增 SDK 依赖、Files 上传、会话历史或工具。响应继续通过原有 Pydantic 结构与字段规则校验。指定字段隔离、备选值模糊匹配、支付账户资格和明确保存流程继续有效；分类/币种/账户的备选值匹配可能直接完成而不调用 AI。
+Gemini 使用原生 `generateContent`，输入内联规范化 JPEG 或转写文字并要求 JSON Schema；OpenAI 保留 Responses 严格结构化输出。`AI_API_KEY` 通过所选服务商要求的认证请求头发送。不新增 SDK、Files 上传、会话历史或工具。原有校验、指定字段隔离、备选值模糊匹配、支付账户资格和明确保存继续有效，有限选项匹配可能不调用 AI 即可完成。
 
-只向模型发送单独的规范化 OCR 副本，原图保存与所属用户鉴权保持原有行为。本次接入不持久化或记录供应商原始响应和音频。所选外部服务商会处理图片或转写/候选上下文，可能产生费用。两种密钥都不得放入 `VITE_` 变量或眼镜资源包。Google 数据处理方式取决于服务层级，参见[服务条款](https://aistudio.google.com/docs/terms)；OpenAI 专属控制仍见[保留实现说明](10-openai-receipts.md)。
+原图保存与所属用户鉴权保持原有行为，不持久化或记录供应商原始响应和音频。图片或转写/候选上下文会发送给所选服务商，可能产生 API 费用。`AI_API_KEY` 不得放入前端 `VITE_` 变量或眼镜资源包。参见 [Google 数据条款](https://aistudio.google.com/docs/terms)和[保留的 OpenAI 实现说明](10-openai-receipts.md)。
 
-自动化测试使用合成数据与模拟 HTTP，通过不代表真实 Gemini 识别效果、生产部署或眼镜验收通过。
+测试使用合成数据和模拟 HTTP，通过不代表真实 API 可用、部署完成或眼镜验收通过。

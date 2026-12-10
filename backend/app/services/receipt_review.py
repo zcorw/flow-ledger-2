@@ -104,10 +104,8 @@ def apply_patch(db: Session, user_id: uuid.UUID, current: ReviewFields, patch: V
 
 
 async def infer_patch(payload: dict, settings: Settings, user_id: str) -> VoicePatch:
-    gemini = settings.receipt_voice_provider == "gemini"
-    key = (
-        (settings.gemini_api_key if gemini else settings.openai_api_key).get_secret_value().strip()
-    )
+    gemini = settings.ai_provider == "gemini"
+    key = settings.ai_api_key.get_secret_value().strip()
     if not key:
         raise ApiError(503, "RECEIPT_NOT_CONFIGURED", "语音修正服务尚未配置")
     if not _slots.acquire(blocking=False):
@@ -118,7 +116,7 @@ async def infer_patch(payload: dict, settings: Settings, user_id: str) -> VoiceP
             async with asyncio.timeout(settings.receipt_timeout_seconds):
                 text = await generate_json(
                     key=key,
-                    model=settings.gemini_voice_model,
+                    model=settings.voice_correction_model,
                     instructions=INSTRUCTIONS,
                     parts=[{"text": json.dumps(payload, ensure_ascii=False)}],
                     schema=VoicePatch.model_json_schema(),
@@ -131,7 +129,7 @@ async def infer_patch(payload: dict, settings: Settings, user_id: str) -> VoiceP
                     OPENAI_URL,
                     headers={"Authorization": f"Bearer {key}"},
                     json={
-                        "model": settings.receipt_model,
+                        "model": settings.voice_correction_model,
                         "store": False,
                         "reasoning": {"effort": "low"},
                         "max_output_tokens": 2000,

@@ -37,12 +37,10 @@ def result_body(data):
 @pytest.fixture
 def provider(monkeypatch):
     settings = get_settings()
-    monkeypatch.setattr(settings, "receipt_ocr_provider", "gemini")
-    monkeypatch.setattr(settings, "receipt_voice_provider", "gemini")
-    monkeypatch.setattr(settings, "gemini_api_key", SecretStr("synthetic-gemini-key"))
-    monkeypatch.setattr(settings, "openai_api_key", SecretStr("synthetic-openai-key"))
-    monkeypatch.setattr(settings, "gemini_ocr_model", "gemini-test-vision")
-    monkeypatch.setattr(settings, "gemini_voice_model", "gemini-test-text")
+    monkeypatch.setattr(settings, "ai_provider", "gemini")
+    monkeypatch.setattr(settings, "ai_api_key", SecretStr("synthetic-gemini-key"))
+    monkeypatch.setattr(settings, "ocr_model", "gemini-test-vision")
+    monkeypatch.setattr(settings, "voice_correction_model", "gemini-test-text")
     receipt._requests.clear()
     state = {"calls": [], "status": 200, "body": result_body(extraction()), "error": None}
 
@@ -117,8 +115,10 @@ def test_voice_uses_independent_model_and_existing_patch_validation(provider):
 
 
 @pytest.mark.parametrize("kind", ["ocr", "voice"])
-def test_missing_gemini_key_never_falls_back_to_configured_openai(kind, provider, monkeypatch):
-    monkeypatch.setattr(get_settings(), "gemini_api_key", SecretStr("  "))
+@pytest.mark.parametrize("vendor", ["gemini", "openai"])
+def test_missing_shared_key_never_contacts_a_provider(kind, vendor, provider, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ai_provider", vendor)
+    monkeypatch.setattr(get_settings(), "ai_api_key", SecretStr("  "))
     with pytest.raises(ApiError) as failure:
         invoke(kind, provider)
     assert failure.value.code == "RECEIPT_NOT_CONFIGURED"
@@ -203,37 +203,39 @@ def test_ocr_uses_same_uncertainty_rules_and_ignores_thought_summaries(provider)
     assert candidate.merchant == "合成スーパー" and candidate.warnings
 
 
-def test_environment_can_select_each_provider_and_model_independently(monkeypatch):
-    for name in [
-        "RECEIPT_OCR_PROVIDER",
-        "RECEIPT_VOICE_PROVIDER",
-        "GEMINI_OCR_MODEL",
-        "GEMINI_VOICE_MODEL",
-    ]:
+@pytest.mark.parametrize("vendor", ["gemini", "openai"])
+def test_environment_uses_one_provider_and_key_for_both_models(vendor, monkeypatch):
+    for name in ["AI_PROVIDER", "AI_API_KEY", "OCR_MODEL", "VOICE_CORRECTION_MODEL"]:
         monkeypatch.delenv(name, raising=False)
     defaults = Settings(_env_file=None)
-    assert defaults.receipt_ocr_provider == defaults.receipt_voice_provider == "gemini"
-    assert defaults.gemini_ocr_model == defaults.gemini_voice_model == "gemini-3.8-flash"
-    monkeypatch.setenv("RECEIPT_OCR_PROVIDER", "openai")
-    monkeypatch.setenv("GEMINI_VOICE_MODEL", "gemini-custom-text")
-    monkeypatch.setenv("RECEIPT_MODEL", "existing-openai-model")
-    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-env-key")
+    assert defaults.ai_provider == "gemini"
+    assert defaults.ai_api_key.get_secret_value() == ""
+    assert defaults.ocr_model == defaults.voice_correction_model == "gemini-3.8-flash"
+    monkeypatch.setenv("AI_PROVIDER", vendor)
+    monkeypatch.setenv("AI_API_KEY", "synthetic-env-key")
+    monkeypatch.setenv("OCR_MODEL", vendor + "-custom-vision")
+    monkeypatch.setenv("VOICE_CORRECTION_MODEL", vendor + "-custom-text")
     settings = Settings(_env_file=None)
-    assert settings.receipt_ocr_provider == "openai" and settings.receipt_voice_provider == "gemini"
-    assert settings.gemini_voice_model == "gemini-custom-text"
-    assert settings.receipt_model == "existing-openai-model"
+    assert settings.ai_provider == vendor
+    assert settings.ai_api_key.get_secret_value() == "synthetic-env-key"
+    assert settings.ocr_model == vendor + "-custom-vision"
+    assert settings.voice_correction_model == vendor + "-custom-text"
+    assert receipt.receipt_configuration(settings) == {
+        "configured": True,
+        "model": vendor + "-custom-vision",
+    }
     assert "synthetic-env-key" not in repr(settings)
 
 
 @pytest.mark.parametrize(
     "name,value",
     [
-        ("RECEIPT_OCR_PROVIDER", "unrecognized"),
-        ("RECEIPT_VOICE_PROVIDER", "unknown"),
-        ("GEMINI_OCR_MODEL", ""),
-        ("GEMINI_VOICE_MODEL", "  "),
-        ("GEMINI_OCR_MODEL", "../../other-endpoint?key=x"),
-        ("GEMINI_VOICE_MODEL", "https://another-host/model"),
+        ("AI_PROVIDER", "unrecognized"),
+        ("AI_PROVIDER", ""),
+        ("OCR_MODEL", ""),
+        ("VOICE_CORRECTION_MODEL", "  "),
+        ("OCR_MODEL", "../../other-endpoint?key=x"),
+        ("VOICE_CORRECTION_MODEL", "https://another-host/model"),
     ],
 )
 def test_invalid_provider_or_model_is_rejected_at_configuration(name, value, monkeypatch):
@@ -263,3 +265,62 @@ def test_gemini_correction_route_enforces_selected_field_and_does_not_write(rig,
     assert len(provider["calls"]) == 1
     assert owner.get("/api/v1/expenses").json()["total"] == 0
     assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("kind", ["ocr", "voice"])
+@pytest.mark.parametrize("vendor", ["gemini", "openai"])
+def test_shared_provider_and_key_route_each_task_to_its_model(kind, vendor, provider, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "ai_provider", vendor)
+    monkeypatch.setattr(settings, "ai_api_key", SecretStr("shared-synthetic-key"))
+    monkeypatch.setattr(settings, "ocr_model", vendor + "-image-model")
+    monkeypatch.setattr(settings, "voice_correction_model", vendor + "-correction-model")
+    data = extraction() if kind == "ocr" else patch(amount="972").model_dump()
+    provider["body"] = (
+        result_body(data)
+        if vendor == "gemini"
+        else {
+            "status": "completed",
+            "output": [
+                {
+                    "type": "message",
+                    "content": [
+                        {
+                            "type": "output_text",
+                            "text": json.dumps(data),
+                        }
+                    ],
+                }
+            ],
+        }
+    )
+    invoke(kind, provider)
+    assert len(provider["calls"]) == 1
+    request = provider["calls"][0]
+    expected = settings.ocr_model if kind == "ocr" else settings.voice_correction_model
+    if vendor == "gemini":
+        assert request.url.path.endswith("/" + expected + ":generateContent")
+        assert request.headers["x-goog-api-key"] == "shared-synthetic-key"
+        assert "Authorization" not in request.headers
+    else:
+        assert str(request.url) == receipt.OPENAI_URL
+        assert json.loads(request.content)["model"] == expected
+        assert request.headers["Authorization"] == "Bearer shared-synthetic-key"
+        assert "x-goog-api-key" not in request.headers
+
+
+def test_legacy_vendor_variables_do_not_override_shared_configuration(monkeypatch):
+    for name in [
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "RECEIPT_MODEL",
+        "RECEIPT_OCR_PROVIDER",
+        "RECEIPT_VOICE_PROVIDER",
+        "GEMINI_OCR_MODEL",
+        "GEMINI_VOICE_MODEL",
+    ]:
+        monkeypatch.setenv(name, "legacy-value")
+    settings = Settings(_env_file=None)
+    assert settings.ai_provider == "gemini"
+    assert settings.ai_api_key.get_secret_value() == ""
+    assert settings.ocr_model == settings.voice_correction_model == "gemini-3.8-flash"

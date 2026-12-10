@@ -30,23 +30,22 @@
 
 ## 票据 OCR 与语音解析
 
-每日开销支持手工录入和图片辅助填写。后端默认通过 Google AI Studio Gemini API（`gemini-3.8-flash`）完成票据 OCR 和语音修改解析。保留原有 OpenAI Responses 实现，OCR 和语音可分别通过环境变量选择服务商及 Gemini 模型。眼镜沿用现有语音转写服务，将识别文字交给后端分析。
+每日开销支持手工录入和图片辅助填写。后端默认通过 Google AI Studio Gemini API（`gemini-3.8-flash`）完成票据 OCR 和语音修改解析。保留原有 OpenAI Responses 实现。两条链路共用 `AI_PROVIDER` 和 `AI_API_KEY`，通过 `OCR_MODEL`、`VOICE_CORRECTION_MODEL` 分别指定模型，两家服务使用相同变量名。眼镜沿用现有语音转写服务，将识别文字交给后端分析。
 
 本地开发配置根目录 `.env`，生产环境配置 `deploy/.env.production`。在 [Google AI Studio](https://aistudio.google.com/apikey) 创建密钥并替换占位文字：
 
 ```dotenv
-RECEIPT_OCR_PROVIDER=gemini
-RECEIPT_VOICE_PROVIDER=gemini
-GEMINI_API_KEY=your-server-gemini-key
-GEMINI_OCR_MODEL=gemini-3.8-flash
-GEMINI_VOICE_MODEL=gemini-3.8-flash
+AI_PROVIDER=gemini
+AI_API_KEY=your-server-gemini-key
+OCR_MODEL=gemini-3.8-flash
+VOICE_CORRECTION_MODEL=gemini-3.8-flash
 RECEIPT_TIMEOUT_SECONDS=45
 RECEIPT_REQUESTS_PER_MINUTE=6
 ```
 
-密钥只放在后端环境，不使用 `VITE_` 前缀。所选服务商未配置密钥时，仍可手工录入，AI 请求返回配置错误。图片或语音转写文字会发送给选定服务商，可能产生 API 费用。原图和候选字段继续私有保存，不保存供应商原始响应或音频。字段需核对后明确保存，AI 不自动创建开销或改变资产统计。
+密钥只放在后端环境，不使用 `VITE_` 前缀。未配置 `AI_API_KEY` 时，仍可手工录入，AI 请求返回配置错误。图片或语音转写文字会发送给选定服务商，可能产生 API 费用。原图和候选字段继续私有保存，不保存供应商原始响应或音频。字段需核对后明确保存，AI 不自动创建开销或改变资产统计。
 
-使用保留的 OpenAI 实现时，设置 `RECEIPT_OCR_PROVIDER=openai` 和/或 `RECEIPT_VOICE_PROVIDER=openai`，并配置 `OPENAI_API_KEY` 和原有 `RECEIPT_MODEL=gpt-6-luna`。不自动跨供应商回退。已有 OpenAI 部署尚未配置 Gemini 时，应显式选择 `openai`。
+使用 OpenAI 时，设置 `AI_PROVIDER=openai`，将 OpenAI 密钥填入 `AI_API_KEY`，并在 `OCR_MODEL`、`VOICE_CORRECTION_MODEL` 中选择 OpenAI 模型（例如保留实现使用的 `gpt-6-luna`）。原有按服务商拆分的变量及 `RECEIPT_MODEL` 不再读取，已有环境文件需迁移到这四项配置。不自动跨供应商回退。
 
 配置修改后，本地执行 `docker compose up -d --build --no-deps --force-recreate backend`，或重启 Python 后端。本次服务商切换不需要数据库迁移或新眼镜资源包。完整配置、生产命令、验证及隐私说明见 [AI 服务配置](docs/receipt-ai-providers.zh-CN.md)。
 
