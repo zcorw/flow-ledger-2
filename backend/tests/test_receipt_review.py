@@ -113,6 +113,7 @@ def test_provider_uses_structured_text_only_and_never_retries(rig, monkeypatch):
     import asyncio
 
     settings = get_settings()
+    monkeypatch.setattr(settings, "receipt_voice_provider", "openai")
     monkeypatch.setattr(settings, "openai_api_key", SecretStr("synthetic-key"))
     calls = []
 

@@ -17,6 +17,7 @@ from app.schemas.expense import ExpenseCategory
 from app.schemas.receipt_review import CorrectionRequest, ReviewFields, VoicePatch
 from app.services import receipt_field_review
 from app.services.fx import enabled_currency_codes
+from app.services.gemini import generate_json
 from app.services.receipt import OPENAI_URL, _reserve, _slots
 
 INSTRUCTIONS = """Correct a receipt candidate using only the user's spoken instruction.
@@ -103,13 +104,27 @@ def apply_patch(db: Session, user_id: uuid.UUID, current: ReviewFields, patch: V
 
 
 async def infer_patch(payload: dict, settings: Settings, user_id: str) -> VoicePatch:
-    key = settings.openai_api_key.get_secret_value().strip()
+    gemini = settings.receipt_voice_provider == "gemini"
+    key = (
+        (settings.gemini_api_key if gemini else settings.openai_api_key).get_secret_value().strip()
+    )
     if not key:
         raise ApiError(503, "RECEIPT_NOT_CONFIGURED", "语音修正服务尚未配置")
     if not _slots.acquire(blocking=False):
         raise ApiError(429, "RECEIPT_BUSY", "服务正忙，请稍后再试")
     try:
         _reserve("voice:" + user_id, settings.receipt_requests_per_minute)
+        if gemini:
+            async with asyncio.timeout(settings.receipt_timeout_seconds):
+                text = await generate_json(
+                    key=key,
+                    model=settings.gemini_voice_model,
+                    instructions=INSTRUCTIONS,
+                    parts=[{"text": json.dumps(payload, ensure_ascii=False)}],
+                    schema=VoicePatch.model_json_schema(),
+                    timeout=settings.receipt_timeout_seconds,
+                )
+            return VoicePatch.model_validate_json(text)
         async with asyncio.timeout(settings.receipt_timeout_seconds):
             async with httpx.AsyncClient(timeout=settings.receipt_timeout_seconds) as client:
                 response = await client.post(

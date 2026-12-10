@@ -29,24 +29,27 @@ The project centers on monthly asset snapshots and also supports independent dai
 - Account profile: update the administrator display name and password.
 - Operations: database migrations, health checks, audit logs, production deployment, and scheduled backups.
 
-## Receipt Photo Recognition
+## Receipt OCR and voice analysis
 
-Daily expenses support manual entry and image-assisted filling. The backend calls the OpenAI Responses API, with the default low-cost model `gpt-6-luna`. Review amount, date, currency and merchant before saving. Daily expenses do not affect monthly asset statistics.
+Daily expenses support manual entry and image-assisted filling. The backend defaults to the Google AI Studio Gemini API (`gemini-3.8-flash`) for receipt OCR and voice correction analysis. The existing OpenAI Responses implementation remains available; select each provider and Gemini model independently through environment variables. Glasses still use their existing speech-to-text service and send the resulting text for analysis.
 
-Set `OPENAI_API_KEY` only in the backend environment file; use `RECEIPT_MODEL` to change models. Never prefix the key with `VITE_` or expose it in the frontend. Manual entry remains available without a key. Photos are sent to OpenAI and may incur charges; original photos and recognized candidate fields are privately archived for later review; raw provider text is not stored. See [receipt configuration, cost controls and privacy](docs/10-openai-receipts.md).
-
-### OpenAI Configuration
-
-Configure the root `.env` for local development or `deploy/.env.production` for production. Create a project API key in the OpenAI console and replace the placeholder:
+Configure the root `.env` for local development or `deploy/.env.production` for production. Create a key in [Google AI Studio](https://aistudio.google.com/apikey) and replace the placeholder:
 
 ```dotenv
-OPENAI_API_KEY=your-server-project-key
-RECEIPT_MODEL=gpt-6-luna
+RECEIPT_OCR_PROVIDER=gemini
+RECEIPT_VOICE_PROVIDER=gemini
+GEMINI_API_KEY=your-server-gemini-key
+GEMINI_OCR_MODEL=gemini-3.8-flash
+GEMINI_VOICE_MODEL=gemini-3.8-flash
 RECEIPT_TIMEOUT_SECONDS=45
 RECEIPT_REQUESTS_PER_MINUTE=6
 ```
 
-For an existing local Docker deployment, run `docker compose up -d --build --no-deps --force-recreate backend` at the project root, then sign in and refresh Daily Expenses. Restart the backend process when running Python directly. Production commands and troubleshooting are documented in [OpenAI configuration](docs/10-openai-receipts.md#模型与配置).
+Keys belong only in the backend environment, without a `VITE_` prefix. Without the selected provider's key, manual entry remains available and AI requests return a configuration error. Photos or voice transcripts are sent to the selected provider and may incur API charges. Originals and candidate fields remain privately archived; raw provider responses and audio are not stored. Review fields before explicitly saving; AI does not create expenses or change asset statistics.
+
+To use the retained OpenAI implementation, set `RECEIPT_OCR_PROVIDER=openai` and/or `RECEIPT_VOICE_PROVIDER=openai`, with `OPENAI_API_KEY` and the existing `RECEIPT_MODEL=gpt-6-luna`. There is no automatic cross-provider fallback. An existing OpenAI deployment must explicitly select `openai` if it has not configured Gemini yet.
+
+After changing configuration, recreate the local backend with `docker compose up -d --build --no-deps --force-recreate backend`, or restart the Python process. The provider change needs no database migration or new glasses package. See [configuration, production commands, validation and privacy](docs/receipt-ai-providers.md).
 
 ## Original receipts
 
@@ -269,7 +272,8 @@ GitHub Actions deploys a main commit after CI and both SHA-tagged images succeed
 - [API specification](docs/04-api-spec.md)
 - [Implementation plan](docs/05-implementation-plan.md)
 - [Deployment and operations](docs/06-deployment-ops.md)
-- [OpenAI receipt recognition and configuration](docs/10-openai-receipts.md)
+- [Receipt OCR and voice AI configuration](docs/receipt-ai-providers.md)
+- [Retained OpenAI receipt implementation](docs/10-openai-receipts.md)
 - [Quality budgets](docs/quality-budgets.md)
 
 ## Security Notes

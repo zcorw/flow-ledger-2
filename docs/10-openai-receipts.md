@@ -1,5 +1,7 @@
 # OpenAI 收据识别
 
+本文保留 OpenAI 实现的说明。当前默认使用 Gemini，完整双服务商配置见 [AI 服务配置](receipt-ai-providers.zh-CN.md)（[English](receipt-ai-providers.md)）。使用本文 OCR 实现时，必须设置 `RECEIPT_OCR_PROVIDER=openai`；语音解析独立使用 `RECEIPT_VOICE_PROVIDER=openai`。原有 `OPENAI_API_KEY` 和 `RECEIPT_MODEL` 保持有效。
+
 本次替换将浏览器 Tesseract 日英 OCR 与规则解析改为后端 OpenAI Responses API。每次只提取一张票据的一笔开销候选：金额、消费日期、币种、商户和需核对事项。分类仍由用户选择。识别不自动记账，原有人工核对、重复提醒和保存幂等机制保持有效，无新增数据库迁移。旧的 Worker、模型复制脚本、前端依赖和已生成的本地模型资源已移除。
 
 ## 模型与配置
@@ -12,9 +14,10 @@
 
 ### 配置项
 
-将下面四项写入本地开发使用的根目录 `.env`，或生产部署使用的 `deploy/.env.production`。将占位文字替换为实际密钥。
+将以下配置写入本地开发使用的根目录 `.env`，或生产部署使用的 `deploy/.env.production`。将占位文字替换为实际密钥。
 
 ```dotenv
+RECEIPT_OCR_PROVIDER=openai
 OPENAI_API_KEY=在此设置你自己的服务端项目密钥
 RECEIPT_MODEL=gpt-6-luna
 RECEIPT_TIMEOUT_SECONDS=45

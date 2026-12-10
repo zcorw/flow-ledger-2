@@ -181,6 +181,13 @@ Flow Ledger 是一个面向个人私有使用的资金资产管理 Web 应用。
   Depends on: T009。
   Verify: 使用目标规模数据做性能基准、可访问性扫描和手动键盘测试。
 
+- [x] T014 [P1] 可配置的 Gemini 票据 OCR 与语音修改解析
+  Goal: 默认通过 Google AI Studio Gemini API 识别票据并解析语音转写，保留 OpenAI 实现，可独立用环境变量切换服务与模型。
+  Notes: 保留眼镜现有转写、字段/备选值校验和人工确认；仅服务端持有密钥，不自动重试或跨供应商回退，无数据库迁移。
+  Likely files/modules: backend receipt/gemini/review services, Settings, environment examples, production Compose, bilingual documentation。
+  Verify: Gemini/OpenAI HTTP 合约、异常/限流/授权/账单不自动写入、全量后端测试与 lint、前端检查；真实 API、部署和眼镜验收另行记录。
+  Result: 后端全量回归 187 项通过，补充的设备语音接口回归通过（Gemini 专项合计 43 项）；ruff、前端 lint/typecheck、55 项测试、构建和生产 Compose 配置通过。真实 Gemini API、生产部署、眼镜验收待完成；知序连接不可用，未同步。
+
 ## Acceptance Criteria
 
 - 静态原型获确认，五个主页面的信息架构、组件样式和关键交互状态可作为正式前端基线。

@@ -54,6 +54,7 @@ def response_body(**changes):
 @pytest.fixture
 def provider(monkeypatch):
     settings = get_settings()
+    monkeypatch.setattr(settings, "receipt_ocr_provider", "openai")
     monkeypatch.setattr(settings, "openai_api_key", SecretStr("synthetic-test-key"))
     receipt._requests.clear()
     state = {"calls": [], "status": 200, "body": response_body(), "error": None}

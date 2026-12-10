@@ -36,6 +36,7 @@ from app.services.fx import enabled_currency_codes
 from app.services.receipt import (
     MAX_IMAGE_BYTES,
     normalize_image,
+    receipt_configuration,
     recognize_receipt,
     reserve_archive,
 )
@@ -46,11 +47,7 @@ DbDependency = Annotated[Session, Depends(get_db)]
 
 @router.get("/receipt-recognition")
 def receipt_status(auth: CurrentAuthDependency):
-    settings = get_settings()
-    return {
-        "configured": bool(settings.openai_api_key.get_secret_value().strip()),
-        "model": settings.receipt_model,
-    }
+    return receipt_configuration(get_settings())
 
 
 @router.post("/receipt-recognition", response_model=ReceiptCandidate)
