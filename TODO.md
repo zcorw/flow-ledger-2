@@ -186,7 +186,7 @@ Flow Ledger 是一个面向个人私有使用的资金资产管理 Web 应用。
   Notes: 保留眼镜现有转写、字段/备选值校验和人工确认；仅服务端持有密钥，不自动重试或跨供应商回退，无数据库迁移。
   Likely files/modules: backend receipt/gemini/review services, Settings, environment examples, production Compose, bilingual documentation。
   Verify: Gemini/OpenAI HTTP 合约、异常/限流/授权/账单不自动写入、全量后端测试与 lint、前端检查；真实 API、部署和眼镜验收另行记录。
-  Result: 统一配置后的后端全量 196 项通过，ruff 及默认/Gemini/OpenAI 三种生产 Compose 配置检查通过；两家服务共用密钥、按任务选择模型有 HTTP 合约覆盖。真实 API、生产部署和眼镜验收待完成。
+  Result: 统一配置后的后端全量 196 项通过，ruff 及默认/Gemini/OpenAI 三种生产 Compose 配置检查通过；两家服务共用密钥、按任务选择模型有 HTTP 合约覆盖。已同步端到端测试的新版服务商提示断言，未配置 AI 时的手工录入场景本地通过。真实 API、生产部署和眼镜验收待完成。
 
 ## Acceptance Criteria
 
