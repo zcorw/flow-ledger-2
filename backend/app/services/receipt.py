@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.schemas.receipt import ReceiptCandidate, ReceiptExtraction
+from app.services.gemini import generate_json
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_PIXELS = 20_000_000
@@ -149,16 +150,43 @@ def _parse_response(body: dict) -> ReceiptCandidate:
     return _candidate(ReceiptExtraction.model_validate_json(text))
 
 
+def receipt_configuration(settings: Settings) -> dict:
+    return {
+        "configured": bool(settings.ai_api_key.get_secret_value().strip()),
+        "model": settings.ocr_model,
+    }
+
+
 async def recognize_receipt(image: bytes, settings: Settings, user_id: str) -> ReceiptCandidate:
-    key = settings.openai_api_key.get_secret_value().strip()
+    gemini = settings.ai_provider == "gemini"
+    key = settings.ai_api_key.get_secret_value().strip()
     if not key:
         raise ApiError(503, "RECEIPT_NOT_CONFIGURED", "收据识别尚未配置，请联系管理员或手工录入")
     if not _slots.acquire(blocking=False):
         raise ApiError(429, "RECEIPT_BUSY", "识别服务正忙，请稍后再试")
     try:
         _reserve(user_id, settings.receipt_requests_per_minute)
+        if gemini:
+            async with asyncio.timeout(settings.receipt_timeout_seconds):
+                text = await generate_json(
+                    key=key,
+                    model=settings.ocr_model,
+                    instructions=INSTRUCTIONS,
+                    parts=[
+                        {"text": "提取这张票据的单笔开销候选；不确定的字段留空。"},
+                        {
+                            "inlineData": {
+                                "mimeType": "image/jpeg",
+                                "data": base64.b64encode(image).decode("ascii"),
+                            }
+                        },
+                    ],
+                    schema=ReceiptExtraction.model_json_schema(),
+                    timeout=settings.receipt_timeout_seconds,
+                )
+            return _candidate(ReceiptExtraction.model_validate_json(text))
         payload = {
-            "model": settings.receipt_model,
+            "model": settings.ocr_model,
             "store": False,
             "reasoning": {"effort": "low"},
             "max_output_tokens": 2000,
@@ -203,12 +231,9 @@ async def recognize_receipt(image: bytes, settings: Settings, user_id: str) -> R
             raise ApiError(429, "RECEIPT_PROVIDER_LIMIT", "识别服务额度或速率受限，请稍后再试")
         if response.is_error:
             raise ApiError(502, "RECEIPT_PROVIDER_ERROR", "识别服务暂不可用，请稍后再试或手工录入")
-        try:
-            return _parse_response(response.json())
-        except (ValidationError, ValueError, TypeError, KeyError, AttributeError):
-            raise ApiError(
-                502, "RECEIPT_INVALID_RESULT", "识别结果无效，请换图或手工录入"
-            ) from None
+        return _parse_response(response.json())
+    except (ValidationError, ValueError, TypeError, KeyError, AttributeError):
+        raise ApiError(502, "RECEIPT_INVALID_RESULT", "识别结果无效，请换图或手工录入") from None
     except (TimeoutError, httpx.TimeoutException):
         raise ApiError(
             504, "RECEIPT_TIMEOUT", "识别超时，未自动重试；可手工录入或稍后重试"

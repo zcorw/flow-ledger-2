@@ -255,7 +255,7 @@ test('unconfigured real backend disables uploads and preserves manual entry', as
   await expect(dialog.getByText('收据识别尚未配置，请联系管理员或手工录入。')).toBeVisible();
   await expect(dialog.getByText(`当前识别模型：${status.model}`, { exact: true })).toBeVisible();
   await expect(dialog.getByLabel('选择票据图片并发送识别')).toBeDisabled();
-  await expect(dialog.getByText('选择图片后，将通过服务器发送给 OpenAI 识别，并产生 API 费用。', { exact: false })).toBeVisible();
+  await expect(dialog.getByText('选择图片后，将通过服务器发送给已配置的 AI 服务商（默认 Google Gemini）识别，并产生 API 费用。', { exact: false })).toBeVisible();
   await dialog.getByRole('textbox', { name: '金额', exact: true }).fill('10');
   await expect(dialog.getByRole('button', { name: '确认保存', exact: true })).toBeEnabled();
 });

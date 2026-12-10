@@ -65,8 +65,10 @@ services:
     restart: unless-stopped
     environment:
       <<: *app-environment
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      RECEIPT_MODEL: ${RECEIPT_MODEL:-gpt-6-luna}
+      AI_PROVIDER: ${AI_PROVIDER:-gemini}
+      AI_API_KEY: ${AI_API_KEY:-}
+      OCR_MODEL: ${OCR_MODEL:-gemini-3.8-flash}
+      VOICE_CORRECTION_MODEL: ${VOICE_CORRECTION_MODEL:-gemini-3.8-flash}
       RECEIPT_TIMEOUT_SECONDS: ${RECEIPT_TIMEOUT_SECONDS:-45}
       RECEIPT_REQUESTS_PER_MINUTE: ${RECEIPT_REQUESTS_PER_MINUTE:-6}
     volumes:

@@ -28,24 +28,26 @@
 - 账户资料：修改管理员显示名称和密码。
 - 运维能力：数据库迁移、健康检查、审计日志、生产部署和定时备份。
 
-## 收据拍照识别
+## 票据 OCR 与语音解析
 
-每日开销支持手工录入和图片辅助填写。图片识别通过后端调用 OpenAI Responses API，默认低成本模型为 `gpt-6-luna`；金额、日期、币种和商户均需人工核对后保存，不影响月度资产统计。
+每日开销支持手工录入和图片辅助填写。后端默认通过 Google AI Studio Gemini API（`gemini-3.8-flash`）完成票据 OCR 和语音修改解析。保留原有 OpenAI Responses 实现。两条链路共用 `AI_PROVIDER` 和 `AI_API_KEY`，通过 `OCR_MODEL`、`VOICE_CORRECTION_MODEL` 分别指定模型，两家服务使用相同变量名。眼镜沿用现有语音转写服务，将识别文字交给后端分析。
 
-在后端使用的 `.env`（生产环境为部署所用环境文件）设置 `OPENAI_API_KEY`，可用 `RECEIPT_MODEL` 调整模型。密钥不得使用 `VITE_` 前缀或放入前端。未配置时仍可手工录入。图片会发送给 OpenAI，可能产生费用；原图和识别候选字段会私有保存，方便以后查看；不保存识别服务的原始响应正文。完整配置、费用控制与隐私边界见 [收据识别说明](docs/10-openai-receipts.md)。
-
-### OpenAI 配置
-
-本地开发在根目录 `.env`、生产环境在 `deploy/.env.production` 中填写以下配置。先在 OpenAI 控制台创建项目 API 密钥，并替换示例中的占位文字。
+本地开发配置根目录 `.env`，生产环境配置 `deploy/.env.production`。在 [Google AI Studio](https://aistudio.google.com/apikey) 创建密钥并替换占位文字：
 
 ```dotenv
-OPENAI_API_KEY=在此设置你自己的服务端项目密钥
-RECEIPT_MODEL=gpt-6-luna
+AI_PROVIDER=gemini
+AI_API_KEY=your-server-gemini-key
+OCR_MODEL=gemini-3.8-flash
+VOICE_CORRECTION_MODEL=gemini-3.8-flash
 RECEIPT_TIMEOUT_SECONDS=45
 RECEIPT_REQUESTS_PER_MINUTE=6
 ```
 
-已有本地 Docker 环境修改配置后，在项目根目录执行 `docker compose up -d --build --no-deps --force-recreate backend`，然后登录并刷新“每日开销”页面。直接运行 Python 时需重启后端进程。生产环境生效命令、配置检查及常见错误见 [OpenAI 配置步骤](docs/10-openai-receipts.md#模型与配置)。
+密钥只放在后端环境，不使用 `VITE_` 前缀。未配置 `AI_API_KEY` 时，仍可手工录入，AI 请求返回配置错误。图片或语音转写文字会发送给选定服务商，可能产生 API 费用。原图和候选字段继续私有保存，不保存供应商原始响应或音频。字段需核对后明确保存，AI 不自动创建开销或改变资产统计。
+
+使用 OpenAI 时，设置 `AI_PROVIDER=openai`，将 OpenAI 密钥填入 `AI_API_KEY`，并在 `OCR_MODEL`、`VOICE_CORRECTION_MODEL` 中选择 OpenAI 模型（例如保留实现使用的 `gpt-6-luna`）。原有按服务商拆分的变量及 `RECEIPT_MODEL` 不再读取，已有环境文件需迁移到这四项配置。不自动跨供应商回退。
+
+配置修改后，本地执行 `docker compose up -d --build --no-deps --force-recreate backend`，或重启 Python 后端。本次服务商切换不需要数据库迁移或新眼镜资源包。完整配置、生产命令、验证及隐私说明见 [AI 服务配置](docs/receipt-ai-providers.zh-CN.md)。
 
 ## 单据原图
 
@@ -268,7 +270,8 @@ GitHub Actions 会在主分支提交通过 CI、且两个 SHA 标签镜像均发
 - [API 规范](docs/04-api-spec.md)
 - [实现计划](docs/05-implementation-plan.md)
 - [部署与运维](docs/06-deployment-ops.md)
-- [OpenAI 收据识别与配置](docs/10-openai-receipts.md)
+- [票据 OCR 与语音 AI 配置](docs/receipt-ai-providers.zh-CN.md)
+- [保留的 OpenAI 收据实现](docs/10-openai-receipts.md)
 - [质量预算](docs/quality-budgets.md)
 
 ## 安全说明

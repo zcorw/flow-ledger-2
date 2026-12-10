@@ -180,7 +180,7 @@ def test_scoped_ocr_reuses_normalization_without_real_provider(rig, monkeypatch)
     device, _, grant, owner, _ = rig
     confirm(rig)
     monkeypatch.setattr(
-        expenses.get_settings(), "openai_api_key", SecretStr("synthetic-never-sent")
+        expenses.get_settings(), "ai_api_key", SecretStr("synthetic-never-sent")
     )
     seen = []
 
@@ -304,7 +304,7 @@ def test_revocation_during_image_processing_blocks_provider(rig, monkeypatch):
 
     device, grants, grant, owner, _ = rig
     confirm(rig)
-    monkeypatch.setattr(expenses.get_settings(), "openai_api_key", SecretStr("never-sent"))
+    monkeypatch.setattr(expenses.get_settings(), "ai_api_key", SecretStr("never-sent"))
 
     def normalize(raw, mime):
         with get_session_factory()() as db:

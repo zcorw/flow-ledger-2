@@ -31,7 +31,7 @@ def rig(client, monkeypatch):
     clock = [datetime(2026, 11, 16, tzinfo=UTC)]
     monkeypatch.setattr(devices, "now", lambda: clock[0])
     monkeypatch.setattr(get_settings(), "app_base_url", "https://ledger.example")
-    monkeypatch.setattr(get_settings(), "openai_api_key", SecretStr("synthetic-never-sent"))
+    monkeypatch.setattr(get_settings(), "ai_api_key", SecretStr("synthetic-never-sent"))
     calls = []
 
     async def recognize(image, settings, owner):

@@ -232,7 +232,7 @@ export function ExpensePage() {
             {receiptStatus.data?.model && <Typography variant="body2" sx={{ mb: 1, overflowWrap: 'anywhere' }}>
               当前识别模型：{receiptStatus.data.model}
             </Typography>}
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>选择图片后，将通过服务器发送给 OpenAI 识别，并产生 API 费用。原图与识别结果会保存在知产，可从“识别单据”查看。请先遮盖不需要保存的个人信息，核对后再保存开销。</Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>选择图片后，将通过服务器发送给已配置的 AI 服务商（默认 Google Gemini）识别，并产生 API 费用。原图与识别结果会保存在知产，可从“识别单据”查看。请先遮盖不需要保存的个人信息，核对后再保存开销。</Typography>
             {receiptStatus.data?.configured === false && <Alert severity="info">收据识别尚未配置，请联系管理员或手工录入。</Alert>}
             {receiptStatus.isError && <Alert severity="warning" action={<Button onClick={() => void receiptStatus.refetch()}>重试</Button>}>暂时无法检查识别服务，可继续手工录入。</Alert>}
             <input ref={fileInput} type="file" accept="image/png,image/jpeg" aria-label="选择票据图片并发送识别" disabled={ocrBusy || save.isPending || receiptStatus.data?.configured !== true} onChange={(e) => { const selected = e.target.files?.[0]; e.target.value = ''; if (selected) void selectImage(selected); }} />
