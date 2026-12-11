@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import type { StoredReceipt, ReceiptDraftValues } from '../frontend/src/features/receipts/api';
 
@@ -54,4 +55,145 @@ test('archived receipt opens its private original and carries the link only afte
   await expect(dialog).not.toBeVisible();
   expect(saved?.receiptId).toBe(id); expect(saved?.source).toBe('receipt_ocr');
   expect(saved?.amount).toBe('5678');
+});
+
+test('receipt archive filters failed/unlinked receipts, protects linked receipts, and supports single and batch delete', async ({ page }) => {
+  const setup = await (await page.request.get('/api/v1/setup/status')).json();
+  if (setup.requires_setup) {
+    await page.request.post('/api/v1/setup/bootstrap', {
+      data: {
+        bootstrapToken: 'e2e-bootstrap-token',
+        displayName: 'Synthetic owner',
+        email: 'e2e@example.com',
+        password: 'e2e-password-456',
+      },
+    });
+  }
+  await page.request.post('/api/v1/auth/login', {
+    data: { email: 'e2e@example.com', password: 'e2e-password-456' },
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/receipts');
+
+  const png = Buffer.from(
+    await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 40;
+      canvas.height = 80;
+      const context = canvas.getContext('2d')!;
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, 40, 80);
+      return canvas.toDataURL('image/png').split(',')[1];
+    }),
+    'base64',
+  );
+
+  const uploadFailedReceipt = async () => {
+    const res = await page.request.post('/api/v1/expenses/receipt-recognition', {
+      headers: { 'Content-Type': 'image/png', 'X-Receipt-Upload': '1' },
+      data: png,
+    });
+    expect(res.status()).toBe(503);
+    const body = await res.json();
+    const receiptId = body.error.details.find(
+      (item: { receiptId?: string }) => item.receiptId,
+    )?.receiptId as string | undefined;
+    expect(receiptId).toBeTruthy();
+    return receiptId!;
+  };
+
+  const linkedId = await uploadFailedReceipt();
+  const singleDeleteId = await uploadFailedReceipt();
+  const batchId1 = await uploadFailedReceipt();
+  const batchId2 = await uploadFailedReceipt();
+
+  const linkedDraft = await page.request.post('/api/v1/receipts/drafts', {
+    data: {
+      receiptId: linkedId,
+      expectedRevision: 0,
+      requestKey: crypto.randomUUID(),
+      values: {
+        amount: '500',
+        expenseDate: '2026-11-17',
+        currencyCode: 'JPY',
+        merchant: '合成已入账单据',
+      },
+    },
+  });
+  expect(linkedDraft.status()).toBe(200);
+
+  const expenseRes = await page.request.post('/api/v1/expenses', {
+    data: {
+      expenseDate: '2026-11-17',
+      amount: '500',
+      currencyCode: 'JPY',
+      category: 'food',
+      merchant: '合成已入账单据',
+      receiptId: linkedId,
+      requestKey: crypto.randomUUID(),
+      source: 'receipt_ocr',
+    },
+  });
+  expect(expenseRes.status()).toBe(201);
+
+  const singleDraft = await page.request.post('/api/v1/receipts/drafts', {
+    data: {
+      receiptId: singleDeleteId,
+      expectedRevision: 0,
+      requestKey: crypto.randomUUID(),
+      values: {
+        amount: '300',
+        expenseDate: '2026-11-17',
+        currencyCode: 'JPY',
+        merchant: '合成待单删失败单据',
+      },
+    },
+  });
+  expect(singleDraft.status()).toBe(200);
+
+  await page.reload();
+  await expect(page.getByText('合成已入账单据', { exact: true })).toBeVisible();
+  await expect(page.getByText('合成待单删失败单据', { exact: true })).toBeVisible();
+  await expect(page.getByText('失败原因：识别服务尚未配置').first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();
+  expect(axe.violations.filter((item) => ['serious', 'critical'].includes(item.impact ?? ''))).toEqual([]);
+
+  // Linked receipt cannot be selected or deleted.
+  await expect(page.getByRole('checkbox', { name: /选择单据 合成已入账单据/ })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /删除单据 合成已入账单据/ })).toHaveCount(0);
+
+  // Filter to failed receipts and single-delete one receipt.
+  await page.getByLabel('单据筛选').click();
+  await page.getByRole('option', { name: '识别失败', exact: true }).click();
+  await expect(page.getByText('合成待单删失败单据', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: /删除单据 合成待单删失败单据/ }).click();
+  const confirmDialog = page.getByRole('dialog');
+  await expect(confirmDialog.getByText('删除这张单据？')).toBeVisible();
+  await confirmDialog.getByRole('button', { name: '确认删除', exact: true }).click();
+  await expect(page.getByText('单据已删除')).toBeVisible();
+  expect((await page.request.get('/api/v1/receipts/' + singleDeleteId)).status()).toBe(404);
+
+  // Filter to unlinked receipts, select all on current page, and batch delete remaining two.
+  await page.getByLabel('单据筛选').click();
+  await page.getByRole('option', { name: '未入账', exact: true }).click();
+  await expect(page.getByText('合成已入账单据', { exact: true })).toHaveCount(0);
+
+  await page.getByRole('checkbox', { name: /全选当前页可删单据/ }).check();
+  await page.getByRole('button', { name: /批量删除（\d+）/ }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: '确认删除', exact: true }).click();
+  await expect(page.getByText(/已删除 \d+ 张单据/)).toBeVisible();
+
+  expect((await page.request.get('/api/v1/receipts/' + batchId1)).status()).toBe(404);
+  expect((await page.request.get('/api/v1/receipts/' + batchId2)).status()).toBe(404);
+  expect((await page.request.get('/api/v1/receipts/' + linkedId)).status()).toBe(200);
+  expect((await page.request.delete('/api/v1/receipts/' + linkedId)).status()).toBe(409);
+
+  await page.getByLabel('单据筛选').click();
+  await page.getByRole('option', { name: '已关联开销', exact: true }).click();
+  await expect(page.getByText('合成已入账单据', { exact: true })).toBeVisible();
 });
