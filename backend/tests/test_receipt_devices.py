@@ -344,6 +344,20 @@ def test_device_can_discard_unlinked_receipt_and_audit_it(rig):
     assert recognized.status_code == 200
     receipt_id = recognized.headers["x-receipt-id"]
     assert owner.get("/api/v1/receipts").json()["total"] == 1
+    assert (
+        device.delete(
+            f"/api/v1/receipts/{receipt_id}", headers={"Authorization": "Bearer " + token}
+        ).status_code
+        == 401
+    )
+    assert (
+        device.post(
+            "/api/v1/receipts/batch-delete",
+            headers={"Authorization": "Bearer " + token},
+            json={"receiptIds": [receipt_id]},
+        ).status_code
+        == 401
+    )
 
     deleted = device.delete(
         f"{BASE}/receipts/{receipt_id}", headers={"Authorization": "Bearer " + token}

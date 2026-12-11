@@ -1,3 +1,5 @@
+import uuid
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -20,3 +22,14 @@ class ReceiptCandidate(BaseModel):
     currencyCode: str
     merchant: str
     warnings: list[str]
+
+
+class ReceiptBatchDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    receipt_ids: list[uuid.UUID] = Field(alias="receiptIds", min_length=1, max_length=100)
+
+
+class ReceiptBatchDeleteResponse(BaseModel):
+    deletedCount: int
+    deletedIds: list[str]

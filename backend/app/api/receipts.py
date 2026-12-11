@@ -1,5 +1,5 @@
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, or_, select
@@ -10,8 +10,10 @@ from app.core.errors import ApiError
 from app.db.session import get_db
 from app.models.expense import Expense
 from app.models.receipt import Receipt
+from app.schemas.receipt import ReceiptBatchDeleteRequest, ReceiptBatchDeleteResponse
 from app.schemas.receipt_review import DraftRequest
 from app.services import receipt_draft
+from app.services.receipt_deletion import delete_unlinked_receipts
 
 router = APIRouter()
 Db = Annotated[Session, Depends(get_db)]
@@ -52,15 +54,21 @@ def list_receipts(
     offset: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=50)] = 25,
     drafts: bool = False,
+    status: Literal["recognizing", "recognized", "failed"] | None = None,
+    linked: bool | None = None,
     q: Annotated[str, Query(max_length=150)] = "",
 ):
     response.headers["Cache-Control"] = "no-store"
     query = select(Receipt).where(Receipt.user_id == auth.user.id)
+    linked_exists = select(Expense.id).where(Expense.receipt_id == Receipt.id).exists()
     if drafts:
-        query = query.where(
-            Receipt.draft_revision > 0,
-            ~select(Expense.id).where(Expense.receipt_id == Receipt.id).exists(),
-        )
+        query = query.where(Receipt.draft_revision > 0, ~linked_exists)
+    if status is not None:
+        query = query.where(Receipt.status == status)
+    if linked is True:
+        query = query.where(linked_exists)
+    elif linked is False:
+        query = query.where(~linked_exists)
     if q:
         query = query.where(
             or_(
@@ -71,13 +79,17 @@ def list_receipts(
     rows = db.scalars(
         query.order_by(Receipt.created_at.desc(), Receipt.id.desc()).offset(offset).limit(limit)
     ).all()
-    links = dict(
-        db.execute(
-            select(Expense.receipt_id, Expense.id).where(
-                Expense.user_id == auth.user.id,
-                Expense.receipt_id.in_([row.id for row in rows]),
-            )
-        ).all()
+    links = (
+        dict(
+            db.execute(
+                select(Expense.receipt_id, Expense.id).where(
+                    Expense.user_id == auth.user.id,
+                    Expense.receipt_id.in_([row.id for row in rows]),
+                )
+            ).all()
+        )
+        if rows
+        else {}
     )
     return {
         "items": [metadata(row, links.get(row.id)) for row in rows],
@@ -118,3 +130,39 @@ def original_image(receipt_id: uuid.UUID, auth: CurrentAuthDependency, db: Db):
 def save_draft(payload: DraftRequest, auth: CurrentAuthDependency, db: Db, response: Response):
     response.headers["Cache-Control"] = "no-store"
     return receipt_draft.save(db, auth.user.id, payload)
+
+
+@router.delete("/{receipt_id}", status_code=204)
+def delete_receipt(receipt_id: uuid.UUID, auth: CurrentAuthDependency, db: Db):
+    delete_unlinked_receipts(
+        db,
+        auth.user.id,
+        [receipt_id],
+        action="receipt.deleted",
+        linked_message="该单据已关联开销，不能删除",
+        audit_extra={"source": "web"},
+    )
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/batch-delete", response_model=ReceiptBatchDeleteResponse)
+def batch_delete_receipts(
+    payload: ReceiptBatchDeleteRequest,
+    auth: CurrentAuthDependency,
+    db: Db,
+    response: Response,
+):
+    response.headers["Cache-Control"] = "no-store"
+    unique_count = len(dict.fromkeys(payload.receipt_ids))
+    deleted_ids = delete_unlinked_receipts(
+        db,
+        auth.user.id,
+        payload.receipt_ids,
+        action="receipt.deleted",
+        linked_message="选中的单据中包含已关联开销的记录，整批未删除",
+        audit_extra={"source": "web_batch", "batchSize": unique_count},
+    )
+    return ReceiptBatchDeleteResponse(
+        deletedCount=len(deleted_ids),
+        deletedIds=[str(rid) for rid in deleted_ids],
+    )

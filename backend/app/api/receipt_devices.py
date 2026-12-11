@@ -17,13 +17,12 @@ from app.core.config import get_settings
 from app.core.errors import ApiError, api_error_handler
 from app.db.session import get_db
 from app.models.audit import AuditLog
-from app.models.expense import Expense
-from app.models.receipt import Receipt
 from app.models.receipt_device import ReceiptDevice
 from app.schemas.receipt import ReceiptCandidate
 from app.schemas.receipt_review import ConfirmationRequest, CorrectionRequest, DraftRequest
 from app.services import receipt_confirmation, receipt_draft, receipt_field_review, receipt_review
 from app.services import receipt_device as devices
+from app.services.receipt_deletion import delete_unlinked_receipts
 
 Db = Annotated[Session, Depends(get_db)]
 
@@ -296,28 +295,15 @@ def confirmation_outcome(request_key: uuid.UUID, receiptId: uuid.UUID, request: 
 @router.delete("/receipts/{receipt_id}", status_code=204)
 def discard_receipt(receipt_id: uuid.UUID, request: Request, db: Db):
     grant = devices.authenticate_device(db, request.headers.get("authorization", ""))
-    row = db.scalar(
-        select(Receipt)
-        .where(Receipt.id == receipt_id, Receipt.user_id == grant.user_id)
-        .with_for_update()
+    delete_unlinked_receipts(
+        db,
+        grant.user_id,
+        [receipt_id],
+        action="receipt.discarded",
+        linked_message="该单据已入账，不能放弃",
+        audit_extra={"deviceId": str(grant.id)},
+        before_commit=lambda: setattr(grant, "last_used_at", devices.now()),
     )
-    if row is None:
-        raise ApiError(404, "RECEIPT_NOT_FOUND", "单据不存在")
-    if db.scalar(select(Expense.id).where(Expense.receipt_id == row.id)) is not None:
-        raise ApiError(409, "RECEIPT_ALREADY_LINKED", "该单据已入账，不能放弃")
-    status = row.status
-    db.delete(row)
-    db.add(
-        AuditLog(
-            user_id=grant.user_id,
-            action="receipt.discarded",
-            entity_type="receipt",
-            entity_id=receipt_id,
-            after_data={"deviceId": str(grant.id), "status": status},
-        )
-    )
-    grant.last_used_at = devices.now()
-    db.commit()
 
 
 @router.post("/receipt-recognition", response_model=ReceiptCandidate)
