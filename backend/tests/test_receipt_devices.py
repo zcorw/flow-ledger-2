@@ -1,6 +1,7 @@
 """Real pairing/router/database contracts with synthetic photos and fake OCR."""
 
 import io
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -14,6 +15,9 @@ from app.core.config import get_settings
 from app.core.security import SESSION_COOKIE_NAME
 from app.db.session import get_session_factory
 from app.main import app
+from app.models.audit import AuditLog
+from app.models.expense import Expense
+from app.models.receipt import Receipt
 from app.models.receipt_device import ReceiptDevice, ReceiptPairing
 from app.models.user import User
 from app.schemas.receipt import ReceiptCandidate
@@ -331,3 +335,92 @@ def test_invalid_photo_and_missing_upload_header_never_call_provider(rig):
         == 400
     )
     assert calls == []
+
+
+def test_device_can_discard_unlinked_receipt_and_audit_it(rig):
+    owner, device, _, _ = rig
+    token = grant(rig)["accessToken"]
+    recognized = upload(device, token)
+    assert recognized.status_code == 200
+    receipt_id = recognized.headers["x-receipt-id"]
+    assert owner.get("/api/v1/receipts").json()["total"] == 1
+
+    deleted = device.delete(
+        f"{BASE}/receipts/{receipt_id}", headers={"Authorization": "Bearer " + token}
+    )
+    assert deleted.status_code == 204
+    assert deleted.headers["cache-control"] == "no-store"
+    assert owner.get("/api/v1/receipts").json()["total"] == 0
+    assert (
+        device.delete(
+            f"{BASE}/receipts/{receipt_id}", headers={"Authorization": "Bearer " + token}
+        ).status_code
+        == 404
+    )
+    with get_session_factory()() as db:
+        log = db.scalar(select(AuditLog).where(AuditLog.action == "receipt.discarded"))
+        assert log is not None and str(log.entity_id) == receipt_id
+
+
+def test_device_discard_blocks_other_users_revoked_tokens_and_linked_expenses(rig):
+    owner, device, _, _ = rig
+    grant_data = grant(rig)
+    token = grant_data["accessToken"]
+    recognized = upload(device, token)
+    receipt_id = recognized.headers["x-receipt-id"]
+
+    # Another user's receipt cannot be deleted by this device.
+    with get_session_factory()() as db:
+        other = User(email="other-discard@example.com", display_name="Other", password_hash="syn")
+        db.add(other)
+        db.flush()
+        other_receipt = Receipt(
+            user_id=other.id,
+            original_image=b"img",
+            mime_type="image/jpeg",
+            byte_length=3,
+            sha256="a" * 64,
+            status="recognized",
+        )
+        db.add(other_receipt)
+        db.commit()
+        other_id = str(other_receipt.id)
+    assert (
+        device.delete(
+            f"{BASE}/receipts/{other_id}", headers={"Authorization": "Bearer " + token}
+        ).status_code
+        == 404
+    )
+
+    # A receipt already linked to an expense cannot be discarded.
+    with get_session_factory()() as db:
+        row = db.scalar(select(Receipt).where(Receipt.id == uuid.UUID(receipt_id)))
+        db.add(
+            Expense(
+                user_id=row.user_id,
+                receipt_id=row.id,
+                amount="88.50",
+                expense_date=datetime(2026, 11, 15, tzinfo=UTC).date(),
+                currency_code="CNY",
+                category="food",
+                merchant="合成商户",
+                request_key=uuid.uuid4(),
+                request_hash="b" * 64,
+            )
+        )
+        db.commit()
+    linked = device.delete(
+        f"{BASE}/receipts/{receipt_id}", headers={"Authorization": "Bearer " + token}
+    )
+    assert linked.status_code == 409
+    assert linked.json()["error"]["code"] == "RECEIPT_ALREADY_LINKED"
+    assert owner.get("/api/v1/receipts").json()["total"] == 1
+
+    # Revoked token is rejected with 401.
+    assert owner.delete(BASE + "/" + grant_data["deviceId"], headers=INTENT).status_code == 204
+    assert (
+        device.delete(
+            f"{BASE}/receipts/{receipt_id}", headers={"Authorization": "Bearer " + token}
+        ).status_code
+        == 401
+    )

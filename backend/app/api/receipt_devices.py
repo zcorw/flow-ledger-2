@@ -17,6 +17,8 @@ from app.core.config import get_settings
 from app.core.errors import ApiError, api_error_handler
 from app.db.session import get_db
 from app.models.audit import AuditLog
+from app.models.expense import Expense
+from app.models.receipt import Receipt
 from app.models.receipt_device import ReceiptDevice
 from app.schemas.receipt import ReceiptCandidate
 from app.schemas.receipt_review import ConfirmationRequest, CorrectionRequest, DraftRequest
@@ -289,6 +291,33 @@ async def confirm_receipt(request: Request, response: Response, db: Db):
 def confirmation_outcome(request_key: uuid.UUID, receiptId: uuid.UUID, request: Request, db: Db):
     grant = devices.authenticate_device(db, request.headers.get("authorization", ""))
     return receipt_confirmation.outcome(db, grant.user_id, request_key, receiptId)
+
+
+@router.delete("/receipts/{receipt_id}", status_code=204)
+def discard_receipt(receipt_id: uuid.UUID, request: Request, db: Db):
+    grant = devices.authenticate_device(db, request.headers.get("authorization", ""))
+    row = db.scalar(
+        select(Receipt)
+        .where(Receipt.id == receipt_id, Receipt.user_id == grant.user_id)
+        .with_for_update()
+    )
+    if row is None:
+        raise ApiError(404, "RECEIPT_NOT_FOUND", "单据不存在")
+    if db.scalar(select(Expense.id).where(Expense.receipt_id == row.id)) is not None:
+        raise ApiError(409, "RECEIPT_ALREADY_LINKED", "该单据已入账，不能放弃")
+    status = row.status
+    db.delete(row)
+    db.add(
+        AuditLog(
+            user_id=grant.user_id,
+            action="receipt.discarded",
+            entity_type="receipt",
+            entity_id=receipt_id,
+            after_data={"deviceId": str(grant.id), "status": status},
+        )
+    )
+    grant.last_used_at = devices.now()
+    db.commit()
 
 
 @router.post("/receipt-recognition", response_model=ReceiptCandidate)
