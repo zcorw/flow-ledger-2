@@ -44,7 +44,16 @@ def test_original_survives_recognition_byte_for_byte_and_is_private(client, fmt,
     raw = synthetic_image(fmt)
     response = upload(client, raw, mime)
     assert response.status_code == 200
-    assert set(response.json()) == {"amount", "expenseDate", "currencyCode", "merchant", "warnings"}
+    assert set(response.json()) == {
+        "amount",
+        "expenseDate",
+        "currencyCode",
+        "merchant",
+        "warnings",
+        "category",
+        "accountId",
+        "accountName",
+    }
     receipt_id = str(uuid.UUID(response.headers["X-Receipt-Id"]))
     metadata = client.get("/api/v1/receipts/" + receipt_id).json()
     assert metadata["status"] == "recognized"

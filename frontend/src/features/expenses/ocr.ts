@@ -1,4 +1,5 @@
 import { apiRequest } from '../../api/client';
+import type { Category } from './api';
 
 export const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_IMAGE_PIXELS = 20_000_000;
@@ -37,6 +38,7 @@ export async function validateReceiptImage(file: File): Promise<void> {
 
 export type ReceiptCandidate = {
   amount: string; expenseDate: string; currencyCode: string; merchant: string; warnings: string[];
+  category?: Category | ''; accountId?: string; accountName?: string;
   receiptId?: string;
 };
 export const getReceiptStatus = () => apiRequest<{ configured: boolean; model: string }>('/expenses/receipt-recognition');

@@ -40,6 +40,7 @@ from app.services.receipt import (
     recognize_receipt,
     reserve_archive,
 )
+from app.services.receipt_autofill import autofill_from_history
 
 router = APIRouter()
 DbDependency = Annotated[Session, Depends(get_db)]
@@ -125,6 +126,9 @@ async def recognize_receipt_request(
                 [*failure.details, {"receiptId": str(receipt_id)}],
             ) from None
         raise
+    result = autofill_from_history(
+        db, uuid.UUID(user_id), result, exclude_receipt_id=receipt.id
+    )
     receipt.status = "recognized"
     receipt.amount, receipt.expense_date = result.amount, result.expenseDate
     receipt.currency_code, receipt.merchant = result.currencyCode, result.merchant
