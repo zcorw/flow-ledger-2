@@ -134,7 +134,10 @@ export function ExpensePage() {
       setFile(selected);
       setOcrWarnings(candidate.warnings);
       setDraft((value) => ({ ...value, amount: candidate.amount, currencyCode: candidate.currencyCode,
-        expenseDate: candidate.expenseDate, merchant: candidate.merchant, category: 'uncategorized', receiptId: candidate.receiptId ?? null }));
+        expenseDate: candidate.expenseDate, merchant: candidate.merchant,
+        category: candidate.category || 'uncategorized',
+        accountId: candidate.accountId || null,
+        receiptId: candidate.receiptId ?? null }));
       setSource('receipt_ocr'); setReviewed(false); setDuplicate(false);
     } catch (error) {
       if (version === generation.current) setFormError(errorMessage(error));
