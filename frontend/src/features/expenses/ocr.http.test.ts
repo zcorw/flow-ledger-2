@@ -56,6 +56,27 @@ describe('receipt recognition with simulated HTTP', () => {
     expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
     expect(fetch).toHaveBeenCalledOnce();
   });
+  it('preserves autofilled category and payment account from similar historical records', async () => {
+    const autofilled = {
+      ...candidate,
+      category: 'groceries' as const,
+      accountId: 'acc-1',
+      accountName: '常用支付卡',
+      warnings: ['已参考过往近似单据（合成商店）补全分类、支付账户，请对照原图核对。'],
+    };
+    const fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'X-Receipt-Id': 'e4f82d1a-00d4-40d3-a25c-302f55d1f331' }),
+      json: async () => autofilled,
+    });
+    vi.stubGlobal('fetch', fetch);
+    const image = new File(['synthetic'], 'receipt.png', { type: 'image/png' });
+    await expect(recognizeReceipt(image, vi.fn()).result).resolves.toEqual({
+      ...autofilled,
+      receiptId: 'e4f82d1a-00d4-40d3-a25c-302f55d1f331',
+    });
+  });
   it('preserves server errors without fallback calls', async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: false, status: 429, json: async () => ({ error: { code: 'RECEIPT_RATE_LIMIT', message: '识别次数过多' } }) });
     vi.stubGlobal('fetch', fetch);

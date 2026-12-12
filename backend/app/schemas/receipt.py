@@ -22,6 +22,9 @@ class ReceiptCandidate(BaseModel):
     currencyCode: str
     merchant: str
     warnings: list[str]
+    category: str = ""
+    accountId: str = ""
+    accountName: str = ""
 
 
 class ReceiptBatchDeleteRequest(BaseModel):

@@ -324,3 +324,51 @@ test('payment accounts keep institution labels and remain visible in history aft
   await expect(edit).not.toBeVisible();
   await expect(page.getByRole('table').getByText('Payment Bank B · 资产账户 · 尾号 1234', { exact: true })).toBeVisible();
 });
+
+test('OCR candidate autofills category, currency, and payment account from history while still requiring review', async ({ page }) => {
+  await login(page);
+  const accountRes = await page.request.post('/api/v1/accounts', {
+    data: { name: '自动填补支付卡', accountType: 'cash_wallet' },
+  });
+  expect(accountRes.status()).toBe(201);
+  const account = await accountRes.json();
+
+  await page.route('**/api/v1/expenses/receipt-recognition', (route) => route.fulfill({
+    json: route.request().method() === 'GET' ? { configured: true, model: receiptModel } : {
+      amount: '880',
+      expenseDate: '2026-11-18',
+      currencyCode: 'JPY',
+      merchant: '合成常用商户',
+      category: 'groceries',
+      accountId: account.id,
+      accountName: account.name,
+      warnings: ['已参考过往近似单据（合成常用商户）补全币种、分类、支付账户，请对照原图核对。'],
+    },
+  }));
+
+  await page.reload();
+  await page.getByRole('button', { name: '记一笔', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '记录开销' });
+  const png = await receipt(page);
+  await dialog.getByLabel('选择票据图片并发送识别').setInputFiles({
+    name: 'autofill.png',
+    mimeType: 'image/png',
+    buffer: png,
+  });
+
+  await expect(dialog.getByRole('textbox', { name: '金额', exact: true })).toHaveValue('880');
+  await expect(dialog.getByRole('combobox', { name: '币种', exact: true })).toContainText('JPY');
+  await expect(dialog.getByLabel('消费分类')).toContainText('日用食品');
+  await expect(dialog.getByLabel('支付账户（可选）')).toContainText('自动填补支付卡');
+  await expect(dialog.getByText('已参考过往近似单据（合成常用商户）补全币种、分类、支付账户，请对照原图核对。')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '确认保存', exact: true })).toBeDisabled();
+
+  await dialog.getByRole('checkbox').check();
+  const saveReq = page.waitForRequest((r) => r.url().endsWith('/api/v1/expenses') && r.method() === 'POST');
+  await dialog.getByRole('button', { name: '确认保存', exact: true }).click();
+  const saved = (await saveReq).postDataJSON();
+  expect(saved.category).toBe('groceries');
+  expect(saved.accountId).toBe(account.id);
+  expect(saved.currencyCode).toBe('JPY');
+  await expect(dialog).not.toBeVisible();
+});
