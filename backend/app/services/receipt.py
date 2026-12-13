@@ -8,7 +8,7 @@ import threading
 import time
 import warnings
 from collections import defaultdict, deque
-from datetime import date
+from datetime import UTC, date, datetime
 
 import httpx
 from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
@@ -40,7 +40,11 @@ unreadable or missing fields use null and explain briefly in Chinese warnings; n
 Normalize thousands/decimal separators carefully (1,234 yen = 1234; EUR 12,50 = 12.50).
 Amount must be a positive decimal string without symbols or grouping, at most 14 integer and
 6 decimal digits. No currency conversion. Date is the transaction's local calendar date in
-YYYY-MM-DD; do not substitute today or invent a year/ambiguous date. Currency is an ISO 4217
+YYYY-MM-DD; read the exact 4-digit year carefully (do not default a small or low-contrast digit
+such as 6 to an older year like 2024). Cross-check all printed timestamps, status timelines, and
+embedded YYYYMMDD prefixes in payment/order numbers on the receipt or screen to confirm the exact
+year and date, without returning the payment/order ID itself. Still do not substitute the reference
+today date or invent a year when no date is printed. Currency is an ISO 4217
 code only when clearly supported by the receipt; a lone yen/dollar symbol is ambiguous.
 Merchant is the store name only. Category is chosen by the user, not by you. If the image is
 blank, unrelated or not a single receipt set is_receipt=false and all fields null.
@@ -169,6 +173,15 @@ def receipt_configuration(settings: Settings) -> dict:
     }
 
 
+def _ocr_user_prompt() -> str:
+    today = datetime.now(UTC).date().isoformat()
+    return (
+        "提取这张票据的单笔开销候选；不确定的字段留空。"
+        f"当前参考日期：{today}（仅用于校验年份合理性与辨认模糊印刷数字，"
+        "不要在票据未印日期时用今天代替）。"
+    )
+
+
 async def recognize_receipt(image: bytes, settings: Settings, user_id: str) -> ReceiptCandidate:
     gemini = settings.ai_provider == "gemini"
     key = settings.ai_api_key.get_secret_value().strip()
@@ -178,6 +191,7 @@ async def recognize_receipt(image: bytes, settings: Settings, user_id: str) -> R
         raise ApiError(429, "RECEIPT_BUSY", "识别服务正忙，请稍后再试")
     try:
         _reserve(user_id, settings.receipt_requests_per_minute)
+        user_prompt = _ocr_user_prompt()
         if gemini:
             async with asyncio.timeout(settings.receipt_timeout_seconds):
                 text = await generate_json(
@@ -185,7 +199,7 @@ async def recognize_receipt(image: bytes, settings: Settings, user_id: str) -> R
                     model=settings.ocr_model,
                     instructions=INSTRUCTIONS,
                     parts=[
-                        {"text": "提取这张票据的单笔开销候选；不确定的字段留空。"},
+                        {"text": user_prompt},
                         {
                             "inlineData": {
                                 "mimeType": "image/jpeg",
@@ -195,6 +209,7 @@ async def recognize_receipt(image: bytes, settings: Settings, user_id: str) -> R
                     ],
                     schema=ReceiptExtraction.model_json_schema(),
                     timeout=settings.receipt_timeout_seconds,
+                    media_resolution="MEDIA_RESOLUTION_HIGH",
                 )
             return _candidate(ReceiptExtraction.model_validate_json(text))
         payload = {
@@ -209,7 +224,7 @@ async def recognize_receipt(image: bytes, settings: Settings, user_id: str) -> R
                     "content": [
                         {
                             "type": "input_text",
-                            "text": "提取这张票据的单笔开销候选；不确定的字段留空。",
+                            "text": user_prompt,
                         },
                         {
                             "type": "input_image",

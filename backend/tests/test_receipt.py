@@ -117,6 +117,8 @@ def test_openai_contract_and_candidate_never_create_expenses(
     schema = payload["text"]["format"]
     assert schema["strict"] and schema["schema"]["additionalProperties"] is False
     assert set(schema["schema"]["required"]) == set(extraction())
+    user_text = payload["input"][0]["content"][0]["text"]
+    assert "当前参考日期：" in user_text and "不要在票据未印日期时用今天代替" in user_text
     image = payload["input"][0]["content"][1]
     assert image["detail"] == "high" and image["image_url"].startswith("data:image/jpeg;base64,")
     assert Image.open(io.BytesIO(base64.b64decode(image["image_url"].split(",")[1]))).size == (
