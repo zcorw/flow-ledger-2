@@ -1,12 +1,13 @@
 """Synthetic image + mocked HTTP contract tests; never contact the paid API."""
 
 import base64
+import hashlib
 import io
 import json
 
 import httpx
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFilter
 from pydantic import SecretStr
 
 from app.core.config import get_settings
@@ -263,3 +264,54 @@ def test_rate_and_concurrency_limits_prevent_paid_requests(client, provider, mon
     finally:
         receipt._slots.release()
         receipt._slots.release()
+
+
+def _max_horizontal_edge_gradient(jpeg_bytes: bytes, row: int) -> int:
+    with Image.open(io.BytesIO(jpeg_bytes)) as img:
+        gray = img.convert("L")
+        pixels = [gray.getpixel((x, row)) for x in range(gray.width)]
+    return max(abs(pixels[i + 1] - pixels[i]) for i in range(len(pixels) - 1))
+
+
+def test_normalize_image_mildly_sharpens_soft_edges_without_altering_archived_original(
+    client, provider
+):
+    bootstrap(client)
+
+    # Create a synthetic slightly defocused receipt-like stroke on a clean white background.
+    canvas = Image.new("RGB", (120, 80), "white")
+    draw = ImageDraw.Draw(canvas)
+    draw.rectangle((48, 16, 72, 64), fill=(30, 30, 30))
+    soft = canvas.filter(ImageFilter.GaussianBlur(radius=1.5))
+
+    raw_buf = io.BytesIO()
+    soft.save(raw_buf, format="PNG")
+    raw = raw_buf.getvalue()
+
+    baseline_buf = io.BytesIO()
+    soft.save(baseline_buf, format="JPEG", quality=90)
+    baseline_jpeg = baseline_buf.getvalue()
+
+    normalized_jpeg = receipt.normalize_image(raw, "image/png")
+    assert _max_horizontal_edge_gradient(normalized_jpeg, row=40) > _max_horizontal_edge_gradient(
+        baseline_jpeg, row=40
+    )
+
+    # Flat background regions stay clean without amplifying noise; tiny 1x1 images also succeed.
+    with Image.open(io.BytesIO(normalized_jpeg)) as out:
+        assert min(out.getpixel((5, 5))) >= 252
+    assert receipt.normalize_image(synthetic_image(size=(1, 1)), "image/png")
+
+    # End-to-end upload sends the sharpened OCR copy while archiving original bytes verbatim.
+    res = client.post(URL, headers=HEADERS, content=raw)
+    assert res.status_code == 200
+    payload = json.loads(provider["calls"][0].content)
+    sent_b64 = payload["input"][0]["content"][1]["image_url"].split(",", 1)[1]
+    assert base64.b64decode(sent_b64) == normalized_jpeg
+
+    receipt_id = res.headers["X-Receipt-Id"]
+    assert client.get(f"/api/v1/receipts/{receipt_id}/image").content == raw
+    assert (
+        client.get(f"/api/v1/receipts/{receipt_id}").json()["sha256"]
+        == hashlib.sha256(raw).hexdigest()
+    )
