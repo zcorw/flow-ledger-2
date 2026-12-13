@@ -11,7 +11,7 @@ from collections import defaultdict, deque
 from datetime import date
 
 import httpx
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 from pydantic import ValidationError
 
 from app.core.config import Settings
@@ -21,6 +21,9 @@ from app.services.gemini import generate_json
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_PIXELS = 20_000_000
+OCR_SHARPEN_RADIUS = 1.6
+OCR_SHARPEN_PERCENT = 135
+OCR_SHARPEN_THRESHOLD = 3
 OPENAI_URL = "https://api.openai.com/v1/responses"
 _slots = threading.BoundedSemaphore(2)
 _rate_lock = threading.Lock()
@@ -71,8 +74,17 @@ def normalize_image(raw: bytes, content_type: str) -> bytes:
                 background = Image.new("RGB", oriented.size, "white")
                 background.paste(oriented, mask=oriented.getchannel("A"))
                 background.thumbnail((4096, 4096), Image.Resampling.LANCZOS)
+                # Mild sharpening improves readability of slightly defocused fixed-focus photos
+                # on the OCR copy only; the archived original_image bytes are never modified.
+                sharpened = background.filter(
+                    ImageFilter.UnsharpMask(
+                        radius=OCR_SHARPEN_RADIUS,
+                        percent=OCR_SHARPEN_PERCENT,
+                        threshold=OCR_SHARPEN_THRESHOLD,
+                    )
+                )
                 output = io.BytesIO()
-                background.save(output, format="JPEG", quality=90)
+                sharpened.save(output, format="JPEG", quality=90)
                 return output.getvalue()
     except (
         UnidentifiedImageError,
