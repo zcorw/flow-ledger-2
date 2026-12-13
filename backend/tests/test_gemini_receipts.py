@@ -85,6 +85,9 @@ def test_image_contract_status_archive_and_no_automatic_accounting(client, provi
     config = payload["generationConfig"]
     assert config["responseMimeType"] == "application/json"
     assert config["candidateCount"] == 1 and config["maxOutputTokens"] == 4096
+    assert config["mediaResolution"] == "MEDIA_RESOLUTION_HIGH"
+    user_text = payload["contents"][0]["parts"][0]["text"]
+    assert "当前参考日期：" in user_text and "不要在票据未印日期时用今天代替" in user_text
     schema = config["responseJsonSchema"]
     assert schema["additionalProperties"] is False
     assert set(schema["required"]) == set(extraction())
@@ -111,6 +114,7 @@ def test_voice_uses_independent_model_and_existing_patch_validation(provider):
     assert payload["systemInstruction"]["parts"][0]["text"] == receipt_review.INSTRUCTIONS
     assert json.loads(payload["contents"][0]["parts"][0]["text"]) == data
     assert "inlineData" not in json.dumps(payload)
+    assert "mediaResolution" not in payload["generationConfig"]
     assert payload["generationConfig"]["responseJsonSchema"]["additionalProperties"] is False
 
 

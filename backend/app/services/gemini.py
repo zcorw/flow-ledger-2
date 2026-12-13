@@ -37,8 +37,23 @@ def response_text(body: dict) -> str:
 
 
 async def generate_json(
-    *, key: str, model: str, instructions: str, parts: list[dict], schema: dict, timeout: float
+    *,
+    key: str,
+    model: str,
+    instructions: str,
+    parts: list[dict],
+    schema: dict,
+    timeout: float,
+    media_resolution: str | None = None,
 ) -> str:
+    generation_config: dict = {
+        "candidateCount": 1,
+        "maxOutputTokens": 4096,
+        "responseMimeType": "application/json",
+        "responseJsonSchema": schema,
+    }
+    if media_resolution is not None:
+        generation_config["mediaResolution"] = media_resolution
     async with httpx.AsyncClient(timeout=timeout) as client:
         response = await client.post(
             f"{GEMINI_MODELS_URL}/{model}:generateContent",
@@ -46,12 +61,7 @@ async def generate_json(
             json={
                 "systemInstruction": {"parts": [{"text": instructions}]},
                 "contents": [{"role": "user", "parts": parts}],
-                "generationConfig": {
-                    "candidateCount": 1,
-                    "maxOutputTokens": 4096,
-                    "responseMimeType": "application/json",
-                    "responseJsonSchema": schema,
-                },
+                "generationConfig": generation_config,
             },
         )
     if response.status_code in {400, 401, 403, 404}:
