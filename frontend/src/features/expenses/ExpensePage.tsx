@@ -27,6 +27,7 @@ const emptyDraft = (): ExpenseFields => ({ expenseDate: localDate(), amount: '',
 const initialFilters = (): Filters => ({ startDate: `${localDate().slice(0, 7)}-01`,
   endDate: '', currency: '', category: '' });
 const money = (amount: string, code: string) => `${code} ${formatExpenseAmount(amount)}`;
+const baseMoney = (amount: string, code: string) => `${code} ${formatExpenseAmount(amount, 'base')}`;
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试';
 
 function ExpenseTotals({ data }: { data: ExpenseList }) {
@@ -41,7 +42,7 @@ function ExpenseTotals({ data }: { data: ExpenseList }) {
           <Typography variant="body2">基础币种 {currency} · 按消费当日或此前最近的汇率折算</Typography>
         </Box>
         <Typography variant="h5" color="primary.dark" sx={{ fontWeight: 700, overflowWrap: 'anywhere' }}>
-          {amount === null ? '暂无法合计' : money(amount, currency)}
+          {amount === null ? '暂无法合计' : baseMoney(amount, currency)}
         </Typography>
       </Stack>
       {data.missing_rates.length > 0 && <Alert severity="warning" sx={{ mt: 1.5 }}>
@@ -252,7 +253,7 @@ export function ExpensePage() {
             {listing.data.by_category.map((row) => <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between' }} key={row.category}>
               <Typography variant="body2">{categories[row.category]}</Typography>
               <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>
-                {row.amount === null ? '缺少汇率' : money(row.amount, row.currency)}
+                {row.amount === null ? '缺少汇率' : baseMoney(row.amount, row.currency)}
               </Typography>
             </Stack>)}
           </Stack></AccordionDetails>

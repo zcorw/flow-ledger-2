@@ -8,6 +8,13 @@ it('validates money without floating-point rounding and formats full precision',
   expect(formatExpenseAmount('1234.000000')).toBe('1,234');
 });
 
+it('retains the base currency precision supplied by the API', () => {
+  expect(formatExpenseAmount('0.00', 'base')).toBe('0.00');
+  expect(formatExpenseAmount('1234.50', 'base')).toBe('1,234.50');
+  expect(formatExpenseAmount('1234', 'base')).toBe('1,234');
+  expect(formatExpenseAmount('99999999999999999.90', 'base')).toBe('99,999,999,999,999,999.90');
+});
+
 it('uses local calendar dates and validates leap days', () => {
   expect(validCalendarDate('2024-02-29')).toBe(true);
   expect(validCalendarDate('2026-02-29')).toBe(false);

@@ -25,7 +25,7 @@ The project centers on monthly asset snapshots and also supports independent dai
 - Monthly snapshots: enter asset balances in bulk, automatically convert them to CNY using historical exchange rates, and edit individual amounts and dates.
 - Receivables and liabilities: calculate outstanding principal for a selected month using creation, repayment, adjustment, and settlement events.
 - Exchange-rate management: periodically synchronize rates for enabled currencies or import historical exchange rates.
-- Daily expenses show the filtered total and one subtotal per category in the configured base currency. Each expense uses the latest rate on or before its date. Missing rates leave the total and affected categories unavailable. Original-currency subtotals and daily breakdowns remain separate.
+- Daily expenses show the filtered total and one subtotal per category in the configured base currency. Each expense uses the latest rate on or before its date. Category subtotals are rounded to whole yen for JPY or two decimal places for CNY, USD, HKD and EUR, then added to calculate the total. Missing rates leave the total and affected categories unavailable. Original-currency subtotals and daily breakdowns retain their original precision.
 - Import and export: centrally import or export master data, historical exchange rates, monthly snapshots, and receivable/liability events.
 - Account profile: update the administrator display name and password.
 - Operations: database migrations, health checks, audit logs, production deployment, and scheduled backups.
