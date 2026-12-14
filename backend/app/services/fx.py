@@ -5,8 +5,8 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 import httpx
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import Select, select
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app.core.config import get_settings
 from app.core.errors import ApiError
@@ -122,6 +122,24 @@ class RateResolution:
     is_stale: bool
 
 
+def historical_rate_query(
+    base_currency: str,
+    currency_code: str | InstrumentedAttribute[str],
+    target_date: date | InstrumentedAttribute[date],
+) -> Select[tuple[FxRate]]:
+    """Use the same as-of lookup for individual dates and correlated expense rows."""
+    return (
+        select(FxRate)
+        .where(
+            FxRate.base_currency == base_currency,
+            FxRate.quote_currency == currency_code,
+            FxRate.rate_date <= target_date,
+        )
+        .order_by(FxRate.rate_date.desc(), FxRate.fetched_at.desc())
+        .limit(1)
+    )
+
+
 def resolve_rate(db: Session, currency_code: str, target_date: date) -> RateResolution:
     settings = get_settings()
     if currency_code == settings.base_currency:
@@ -133,16 +151,7 @@ def resolve_rate(db: Session, currency_code: str, target_date: date) -> RateReso
             source="base-currency",
             is_stale=False,
         )
-    rate = db.scalar(
-        select(FxRate)
-        .where(
-            FxRate.base_currency == settings.base_currency,
-            FxRate.quote_currency == currency_code,
-            FxRate.rate_date <= target_date,
-        )
-        .order_by(FxRate.rate_date.desc(), FxRate.fetched_at.desc())
-        .limit(1)
-    )
+    rate = db.scalar(historical_rate_query(settings.base_currency, currency_code, target_date))
     if rate is None:
         raise ApiError(
             409,

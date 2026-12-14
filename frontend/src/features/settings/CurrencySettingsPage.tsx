@@ -39,6 +39,7 @@ export function CurrencySettingsPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['fx-rates', 'latest'] }),
         queryClient.invalidateQueries({ queryKey: ['fx-rates', 'runs'] }),
+        queryClient.invalidateQueries({ queryKey: ['expenses'] }),
       ]);
       setNotice(run.status === 'success' ? '汇率同步成功' : `汇率同步失败：${run.message ?? '未知错误'}`);
     },

@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -371,4 +372,48 @@ test('OCR candidate autofills category, currency, and payment account from histo
   expect(saved.accountId).toBe(account.id);
   expect(saved.currencyCode).toBe('JPY');
   await expect(dialog).not.toBeVisible();
+});
+
+test('base currency totals stay separate from original amounts and combine categories', async ({ page }) => {
+  await login(page);
+  const expenseDate = '2001-07-05';
+  for (const [currencyCode, amount] of [['CNY', '12'], ['JPY', '1000']]) {
+    const response = await page.request.post('/api/v1/expenses', { data: {
+      expenseDate, currencyCode, amount, category: 'food', requestKey: randomUUID(),
+    } });
+    expect(response.status()).toBe(201);
+  }
+  const total = page.getByRole('region', { name: '筛选范围总计' });
+  const original = page.getByRole('region', { name: '原币小计' });
+  await page.getByLabel('结束日期').fill(expenseDate);
+  await expect(total).toContainText('暂无法合计');
+  await expect(total).toContainText('JPY（2001-07-05）');
+  await page.getByRole('button', { name: /按分类汇总/ }).click();
+  await expect(page.getByText('缺少汇率', { exact: true })).toBeVisible();
+
+  const job = await (await page.request.post('/api/v1/imports/fx_rate/validate', {
+    multipart: { file: { name: 'rates.csv', mimeType: 'text/csv',
+      buffer: Buffer.from('rate_date,currency_code,rate_to_cny,source\n2001-07-04,JPY,0.05,synthetic') } },
+  })).json();
+  expect(job.status).toBe('validated');
+  expect((await page.request.post('/api/v1/imports/fx_rate/commit', { data: { jobId: job.id } })).ok()).toBe(true);
+  await page.reload();
+  await page.getByRole('button', { name: '清空筛选' }).click();
+  await page.getByLabel('结束日期').fill(expenseDate);
+  await expect(total.getByText('CNY 62', { exact: true })).toBeVisible();
+  await expect(original.getByText('CNY 12', { exact: true })).toBeVisible();
+  await expect(original.getByText('JPY 1,000', { exact: true })).toBeVisible();
+  await expect(original).not.toContainText('CNY 62');
+  await page.getByRole('button', { name: /按分类汇总（CNY）/ }).click();
+  const categories = page.getByRole('region').filter({ hasText: '餐饮' });
+  await expect(categories.getByText('餐饮')).toHaveCount(1);
+  await expect(categories.getByText('CNY 62')).toBeVisible();
+  await expect(categories).not.toContainText('JPY');
+  await page.locator('#main-content').focus();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: path.join(evidence, 'base-totals.png'), fullPage: true });
+  await page.getByLabel('筛选币种').click();
+  await page.getByRole('option', { name: 'JPY', exact: true }).click();
+  await expect(total.getByText('CNY 50', { exact: true })).toBeVisible();
+  await expect(original).not.toContainText('CNY');
 });

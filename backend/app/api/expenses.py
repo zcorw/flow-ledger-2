@@ -4,7 +4,7 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
@@ -21,6 +21,7 @@ from app.models.asset import Account
 from app.models.audit import AuditLog
 from app.models.common import utc_now
 from app.models.expense import Expense
+from app.models.fx import FxRate
 from app.models.institution import Institution
 from app.models.receipt import Receipt
 from app.schemas.asset import AccountResponse
@@ -32,7 +33,7 @@ from app.schemas.expense import (
     ExpenseResponse,
 )
 from app.schemas.receipt import ReceiptCandidate
-from app.services.fx import enabled_currency_codes
+from app.services.fx import enabled_currency_codes, historical_rate_query
 from app.services.receipt import (
     MAX_IMAGE_BYTES,
     normalize_image,
@@ -248,21 +249,44 @@ def list_expenses(
         statement = statement.where(Expense.currency_code == currency)
     if category:
         statement = statement.where(Expense.category == category)
-    # Decimal aggregation also stays exact on the development SQLite backend.
+    base = get_settings().base_currency
+    rate_query = historical_rate_query(base, Expense.currency_code, Expense.expense_date)
+    # Fetch rates in the same query, but keep arithmetic in Decimal even on SQLite.
     aggregates = db.execute(
         statement.with_only_columns(
-            Expense.expense_date, Expense.currency_code, Expense.category, Expense.amount
+            Expense.expense_date,
+            Expense.currency_code,
+            Expense.category,
+            Expense.amount,
+            rate_query.with_only_columns(FxRate.rate_to_base).scalar_subquery(),
         )
     )
     totals: dict[str, Decimal] = defaultdict(Decimal)
     days: dict[tuple, Decimal] = defaultdict(Decimal)
-    categories: dict[tuple, Decimal] = defaultdict(Decimal)
+    categories: dict[str, Decimal | None] = defaultdict(Decimal)
+    missing_rates: dict[str, date] = {}
     count = 0
-    for day, code, cat, amount in aggregates:
-        count += 1
-        totals[code] += amount
-        days[(day.isoformat(), code)] += amount
-        categories[(cat, code)] += amount
+    with localcontext() as context:
+        context.prec = 50  # Both the amount and the rate may have 20 significant digits.
+        for day, code, cat, amount, rate in aggregates:
+            count += 1
+            totals[code] += amount
+            days[(day.isoformat(), code)] += amount
+            if code == base:
+                rate = Decimal(1)
+            if rate is None or rate <= 0:
+                missing_rates[code] = min(day, missing_rates.get(code, day))
+                categories[cat] = None
+            elif categories[cat] is not None:
+                categories[cat] += amount * rate
+
+        # Round once per category so the displayed rows add up to the grand total.
+        base_total = Decimal("0.000000")
+        for cat, subtotal in categories.items():
+            if subtotal is not None:
+                rounded = subtotal.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+                categories[cat] = rounded
+                base_total += rounded
     items = db.scalars(
         statement.order_by(
             Expense.expense_date.desc(), Expense.created_at.desc(), Expense.id.desc()
@@ -273,6 +297,11 @@ def list_expenses(
     return {
         "items": [_data(item) for item in items],
         "total": count,
+        "base_total": {"currency": base, "amount": None if missing_rates else str(base_total)},
+        "missing_rates": [
+            {"currency": code, "date": day.isoformat()}
+            for code, day in sorted(missing_rates.items())
+        ],
         "totals": [
             {"currency": code, "amount": str(amount)} for code, amount in sorted(totals.items())
         ],
@@ -281,8 +310,12 @@ def list_expenses(
             for (day, code), amount in sorted(days.items(), reverse=True)
         ],
         "by_category": [
-            {"category": cat, "currency": code, "amount": str(amount)}
-            for (cat, code), amount in sorted(categories.items())
+            {
+                "category": cat,
+                "currency": base,
+                "amount": str(amount) if amount is not None else None,
+            }
+            for cat, amount in sorted(categories.items())
         ],
     }
 
