@@ -15,8 +15,9 @@ export function validAmount(value: string): boolean {
 }
 
 // Display decimal text without passing through floating point (including 14-digit amounts).
-export function formatExpenseAmount(value: string): string {
+export function formatExpenseAmount(value: string, mode: 'original' | 'base' = 'original'): string {
   const [whole, fraction] = value.split('.');
-  const trimmed = fraction?.replace(/0+$/, '');
-  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (trimmed ? `.${trimmed}` : '');
+  // The API already rounded base totals to the currency's minor unit.
+  const decimals = mode === 'base' ? fraction : fraction?.replace(/0+$/, '');
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (decimals ? `.${decimals}` : '');
 }

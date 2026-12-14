@@ -281,10 +281,12 @@ def list_expenses(
                 categories[cat] += amount * rate
 
         # Round once per category so the displayed rows add up to the grand total.
-        base_total = Decimal("0.000000")
+        # JPY is the only supported currency without fractional units.
+        minor_unit = Decimal("1") if base == "JPY" else Decimal("0.01")
+        base_total = Decimal(0).quantize(minor_unit)
         for cat, subtotal in categories.items():
             if subtotal is not None:
-                rounded = subtotal.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+                rounded = subtotal.quantize(minor_unit, rounding=ROUND_HALF_UP)
                 categories[cat] = rounded
                 base_total += rounded
     items = db.scalars(

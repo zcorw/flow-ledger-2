@@ -72,10 +72,10 @@ def test_base_totals_use_historical_rates_across_pages_and_respect_filters(clien
     data = client.get("/api/v1/expenses", params={"offset": 1, "limit": 1}).json()
     assert len(data["items"]) == 1 and data["total"] == 4
     assert data["missing_rates"] == []
-    assert data["base_total"] == {"currency": "USD", "amount": "8.250000"}
+    assert data["base_total"] == {"currency": "USD", "amount": "8.25"}
     assert data["by_category"] == [
-        {"category": "food", "currency": "USD", "amount": "6.250000"},
-        {"category": "transport", "currency": "USD", "amount": "2.000000"},
+        {"category": "food", "currency": "USD", "amount": "6.25"},
+        {"category": "transport", "currency": "USD", "amount": "2.00"},
     ]
     assert data["totals"] == [
         {"currency": "JPY", "amount": "300.000000"},
@@ -85,11 +85,42 @@ def test_base_totals_use_historical_rates_across_pages_and_respect_filters(clien
     filtered = client.get("/api/v1/expenses", params={
         "currency": "JPY", "category": "food", "endDate": "2026-11-02",
     }).json()
-    assert filtered["base_total"] == {"currency": "USD", "amount": "0.600000"}
+    assert filtered["base_total"] == {"currency": "USD", "amount": "0.60"}
     assert filtered["by_category"] == [
-        {"category": "food", "currency": "USD", "amount": "0.600000"}
+        {"category": "food", "currency": "USD", "amount": "0.60"}
     ]
     assert filtered["totals"] == [{"currency": "JPY", "amount": "100.000000"}]
+
+
+@pytest.mark.parametrize(
+    ("base", "rate", "subtotal", "total"),
+    [
+        ("CNY", "0.005", "0.01", "0.02"),
+        ("EUR", "0.005", "0.01", "0.02"),
+        ("HKD", "0.005", "0.01", "0.02"),
+        ("JPY", "150.5", "151", "302"),
+    ],
+)
+def test_base_rounding_per_category(client, monkeypatch, base, rate, subtotal, total):
+    monkeypatch.setattr(get_settings(), "base_currency", base)
+    bootstrap(client)
+    with get_session_factory()() as db:
+        db.add(FxRate(
+            base_currency=base, quote_currency="USD", rate_date=date(2026, 11, 1),
+            rate_to_base=Decimal(rate), source="test",
+        ))
+        db.commit()
+    for amount in ("0.400001", "0.599999"):
+        assert post(client, currencyCode="USD", amount=amount).status_code == 201
+    assert post(client, currencyCode="USD", amount="1", category="other").status_code == 201
+    data = client.get("/api/v1/expenses").json()
+    assert data["by_category"] == [
+        {"category": "food", "currency": base, "amount": subtotal},
+        {"category": "other", "currency": base, "amount": subtotal},
+    ]
+    assert data["base_total"] == {"currency": base, "amount": total}
+    assert data["totals"] == [{"currency": "USD", "amount": "2.000000"}]
+    assert data["by_day"][0]["amount"] == "2.000000"
 
 
 def test_missing_rate_suppresses_incomplete_totals_only(client):
@@ -109,13 +140,13 @@ def test_missing_rate_suppresses_incomplete_totals_only(client):
     assert data["missing_rates"] == [{"currency": "JPY", "date": "2026-11-01"}]
     assert data["by_category"] == [
         {"category": "food", "currency": "CNY", "amount": None},
-        {"category": "other", "currency": "CNY", "amount": "0.000001"},
+        {"category": "other", "currency": "CNY", "amount": "0.00"},
     ]
     assert data["totals"][1] == {"currency": "JPY", "amount": "20.000010"}
     filtered = client.get("/api/v1/expenses", params={"category": "other"}).json()
-    assert filtered["base_total"]["amount"] == "0.000001" and not filtered["missing_rates"]
+    assert filtered["base_total"]["amount"] == "0.00" and not filtered["missing_rates"]
     empty = client.get("/api/v1/expenses", params={"startDate": "2026-11-03"}).json()
-    assert empty["base_total"] == {"currency": "CNY", "amount": "0.000000"}
+    assert empty["base_total"] == {"currency": "CNY", "amount": "0.00"}
     assert empty["totals"] == empty["by_category"] == empty["missing_rates"] == []
 
 
@@ -186,7 +217,7 @@ def test_crud_filters_summaries_and_dashboard_unchanged(client):
         {"currency": "JPY", "amount": "1234.000000"},
     ]
     assert len(data["by_day"]) == 3
-    assert data["by_category"][1]["amount"] == "0.300003"
+    assert data["by_category"][1]["amount"] == "0.30"
     filtered = client.get(
         "/api/v1/expenses",
         params={
