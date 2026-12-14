@@ -16,7 +16,7 @@ import { ApiClientError } from '../../api/client';
 import { getCurrencies } from '../settings/api';
 import {
   categories, createExpense, deleteExpense, getExpenseAccounts, listExpenses, updateExpense,
-  type Category, type Expense, type ExpenseFields, type Filters,
+  type Category, type Expense, type ExpenseFields, type ExpenseList, type Filters,
 } from './api';
 import { canSelectExpenseAccount, expenseAccountLabel } from './accountLabel';
 import { getReceiptStatus, recognizeReceipt, validateReceiptImage } from './ocr';
@@ -28,6 +28,37 @@ const initialFilters = (): Filters => ({ startDate: `${localDate().slice(0, 7)}-
   endDate: '', currency: '', category: '' });
 const money = (amount: string, code: string) => `${code} ${formatExpenseAmount(amount)}`;
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : '操作失败，请重试';
+
+function ExpenseTotals({ data }: { data: ExpenseList }) {
+  const { currency, amount } = data.base_total;
+  return <Card>
+    <Box component="section" aria-label="筛选范围总计" sx={{ p: 2, bgcolor: 'primary.light' }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' } }}>
+        <Box>
+          <Typography component="h2" variant="subtitle1" sx={{ fontWeight: 700 }}>
+            筛选范围总计 · {data.total} 笔
+          </Typography>
+          <Typography variant="body2">基础币种 {currency} · 按消费当日或此前最近的汇率折算</Typography>
+        </Box>
+        <Typography variant="h5" color="primary.dark" sx={{ fontWeight: 700, overflowWrap: 'anywhere' }}>
+          {amount === null ? '暂无法合计' : money(amount, currency)}
+        </Typography>
+      </Stack>
+      {data.missing_rates.length > 0 && <Alert severity="warning" sx={{ mt: 1.5 }}>
+        总计和相关分类缺少汇率。请在设置中导入以下币种在对应日期或更早的汇率：
+        {data.missing_rates.map((item) => `${item.currency}（${item.date}）`).join('、')}。
+      </Alert>}
+    </Box>
+    {data.totals.length > 0 && <Stack component="section" aria-label="原币小计" direction="row" spacing={2} useFlexGap
+      sx={{ p: 2, alignItems: 'baseline', flexWrap: 'wrap' }}>
+      <Typography component="h2" variant="subtitle2" color="text.secondary">原币小计</Typography>
+      {data.totals.map((item) => <Typography key={item.currency} variant="body1"
+        sx={{ fontWeight: 600, fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>
+        {money(item.amount, item.currency)}
+      </Typography>)}
+    </Stack>}
+  </Card>;
+}
 
 function ReceiptPreview({ file }: { file: File }) {
   const ref = useRef<HTMLImageElement>(null);
@@ -168,7 +199,7 @@ export function ExpensePage() {
   return <Stack spacing={2.5}>
     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ justifyContent: 'space-between', alignItems: { sm: 'center' } }}>
       <Box><Typography component="h1" variant="h5" sx={{ fontWeight: 700 }}>每日开销</Typography>
-        <Typography color="text.secondary" variant="body2" sx={{ mt: 0.75 }}>记下每一天的消费，按币种看清去向。</Typography></Box>
+        <Typography color="text.secondary" variant="body2" sx={{ mt: 0.75 }}>按原币记录消费，按基础币种查看总计和分类支出。</Typography></Box>
       <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }} useFlexGap>
         <Button component={RouterLink} to="/receipts">识别单据</Button>
         {hasDraft && <Button onClick={() => setOpen(true)}>继续草稿</Button>}
@@ -190,14 +221,7 @@ export function ExpensePage() {
     {listing.isPending && <LinearProgress aria-label="加载开销中" />}
     {listing.isError && <Alert severity="error" action={<Button onClick={() => void listing.refetch()}>重试</Button>}>{errorMessage(listing.error)}</Alert>}
     {listing.data && <>
-      <Box><Typography component="h2" variant="subtitle1" sx={{ fontWeight: 700 }}>筛选范围合计 <Typography component="span" variant="body2" color="text.secondary">· {listing.data.total} 笔 · 各币种分别统计</Typography></Typography>
-        <Stack direction="row" spacing={1.5} useFlexGap sx={{ mt: 1, flexWrap: 'wrap' }}>
-          {listing.data.totals.map((item) => <Card key={item.currency} sx={{ minWidth: 175 }}><CardContent>
-            <Typography variant="caption" color="text.secondary">{item.currency} 消费</Typography>
-            <Typography variant="h6" sx={{ fontWeight: 700 }}>{formatExpenseAmount(item.amount)}</Typography>
-          </CardContent></Card>)}
-        </Stack>
-      </Box>
+      <ExpenseTotals data={listing.data} />
       {!listing.data.total ? <Card><CardContent sx={{ textAlign: 'center', py: 6 }}><ReceiptLongOutlined color="disabled" sx={{ fontSize: 40 }} />
         <Typography sx={{ my: 1 }}>这个范围还没有开销记录</Typography><Button onClick={startNew}>手工录入或选择票据图片</Button></CardContent></Card>
         : <Card>
@@ -222,7 +246,17 @@ export function ExpensePage() {
       {listing.data.total > 50 && <Pagination count={Math.ceil(listing.data.total / 50)} page={page + 1} onChange={(_, value) => setPage(value - 1)} aria-label="开销分页" />}
       {listing.data.total > 0 && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
         <Accordion disableGutters><AccordionSummary><Typography component="h2" variant="subtitle2">按日汇总 ▾</Typography></AccordionSummary><AccordionDetails><Stack spacing={1}>{listing.data.by_day.map((row) => <Stack direction="row" sx={{ justifyContent: 'space-between' }} key={`${row.date}-${row.currency}`}><Typography variant="body2">{row.date}</Typography><Typography variant="body2">{money(row.amount, row.currency)}</Typography></Stack>)}</Stack></AccordionDetails></Accordion>
-        <Accordion disableGutters><AccordionSummary><Typography component="h2" variant="subtitle2">按分类汇总 ▾</Typography></AccordionSummary><AccordionDetails><Stack spacing={1}>{listing.data.by_category.map((row) => <Stack direction="row" sx={{ justifyContent: 'space-between' }} key={`${row.category}-${row.currency}`}><Typography variant="body2">{categories[row.category]}</Typography><Typography variant="body2">{money(row.amount, row.currency)}</Typography></Stack>)}</Stack></AccordionDetails></Accordion>
+        <Accordion disableGutters>
+          <AccordionSummary><Typography component="h2" variant="subtitle2">按分类汇总（{listing.data.base_total.currency}） ▾</Typography></AccordionSummary>
+          <AccordionDetails><Stack spacing={1}>
+            {listing.data.by_category.map((row) => <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between' }} key={row.category}>
+              <Typography variant="body2">{categories[row.category]}</Typography>
+              <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>
+                {row.amount === null ? '缺少汇率' : money(row.amount, row.currency)}
+              </Typography>
+            </Stack>)}
+          </Stack></AccordionDetails>
+        </Accordion>
       </Box>}
     </>}
 

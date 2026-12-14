@@ -9,12 +9,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.base import Base
 from app.db.session import get_db, get_session_factory
 from app.main import app
 from app.models.asset import Account
 from app.models.audit import AuditLog
 from app.models.expense import Expense
+from app.models.fx import FxRate
 from app.models.user import User
 from app.services.backup import (
     build_backup_payload,
@@ -50,6 +52,71 @@ def payload(**changes):
 
 def post(client, **changes):
     return client.post("/api/v1/expenses", json=payload(**changes))
+
+
+def test_base_totals_use_historical_rates_across_pages_and_respect_filters(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "base_currency", "USD")
+    bootstrap(client)
+    with get_session_factory()() as db:
+        for day, rate in [(1, "0.006"), (3, "0.007"), (4, "0.009")]:
+            db.add(FxRate(
+                base_currency="USD", quote_currency="JPY", rate_date=date(2026, 11, day),
+                rate_to_base=Decimal(rate), source="test",
+            ))
+        db.commit()
+    assert post(client, amount="100", expenseDate="2026-11-02").status_code == 201
+    assert post(client, amount="200", expenseDate="2026-11-03").status_code == 201
+    assert post(client, currencyCode="USD", amount="4.25").status_code == 201
+    assert post(client, currencyCode="USD", category="transport", amount="2").status_code == 201
+
+    data = client.get("/api/v1/expenses", params={"offset": 1, "limit": 1}).json()
+    assert len(data["items"]) == 1 and data["total"] == 4
+    assert data["missing_rates"] == []
+    assert data["base_total"] == {"currency": "USD", "amount": "8.250000"}
+    assert data["by_category"] == [
+        {"category": "food", "currency": "USD", "amount": "6.250000"},
+        {"category": "transport", "currency": "USD", "amount": "2.000000"},
+    ]
+    assert data["totals"] == [
+        {"currency": "JPY", "amount": "300.000000"},
+        {"currency": "USD", "amount": "6.250000"},
+    ]
+    assert data["by_day"][0] == {"date": "2026-11-03", "currency": "JPY", "amount": "200.000000"}
+    filtered = client.get("/api/v1/expenses", params={
+        "currency": "JPY", "category": "food", "endDate": "2026-11-02",
+    }).json()
+    assert filtered["base_total"] == {"currency": "USD", "amount": "0.600000"}
+    assert filtered["by_category"] == [
+        {"category": "food", "currency": "USD", "amount": "0.600000"}
+    ]
+    assert filtered["totals"] == [{"currency": "JPY", "amount": "100.000000"}]
+
+
+def test_missing_rate_suppresses_incomplete_totals_only(client):
+    bootstrap(client)
+    with get_session_factory()() as db:
+        db.add(FxRate(
+            base_currency="CNY", quote_currency="JPY", rate_date=date(2026, 11, 2),
+            rate_to_base=Decimal("0.05"), source="test",
+        ))
+        db.commit()
+    assert post(client, currencyCode="CNY", amount="1").status_code == 201
+    assert post(client, amount="20").status_code == 201
+    other = post(client, amount="0.00001", expenseDate="2026-11-02", category="other")
+    assert other.status_code == 201
+    data = client.get("/api/v1/expenses").json()
+    assert data["base_total"] == {"currency": "CNY", "amount": None}
+    assert data["missing_rates"] == [{"currency": "JPY", "date": "2026-11-01"}]
+    assert data["by_category"] == [
+        {"category": "food", "currency": "CNY", "amount": None},
+        {"category": "other", "currency": "CNY", "amount": "0.000001"},
+    ]
+    assert data["totals"][1] == {"currency": "JPY", "amount": "20.000010"}
+    filtered = client.get("/api/v1/expenses", params={"category": "other"}).json()
+    assert filtered["base_total"]["amount"] == "0.000001" and not filtered["missing_rates"]
+    empty = client.get("/api/v1/expenses", params={"startDate": "2026-11-03"}).json()
+    assert empty["base_total"] == {"currency": "CNY", "amount": "0.000000"}
+    assert empty["totals"] == empty["by_category"] == empty["missing_rates"] == []
 
 
 def test_crud_filters_summaries_and_dashboard_unchanged(client):

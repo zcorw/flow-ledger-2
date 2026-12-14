@@ -22,11 +22,14 @@ export type ExpenseInput = ExpenseFields & {
   requestKey: string; source: Expense['source']; allowDuplicate?: boolean;
 };
 export type Filters = { startDate: string; endDate: string; currency: string; category: string };
+type BaseAmount = { currency: string; amount: string | null };
 export type ExpenseList = {
   items: Expense[]; total: number;
+  base_total: BaseAmount;
+  missing_rates: { currency: string; date: string }[];
   totals: { currency: string; amount: string }[];
   by_day: { date: string; currency: string; amount: string }[];
-  by_category: { category: Category; currency: string; amount: string }[];
+  by_category: (BaseAmount & { category: Category })[];
 };
 export const listExpenses = (filters: Filters, page: number) => {
   const params = new URLSearchParams({ offset: String(page * 50), limit: '50' });
