@@ -1,10 +1,19 @@
-import { apiRequest } from '../../api/client';
+import { API_BASE_URL, apiRequest } from '../../api/client';
 
 export type User = {
   id: string;
   email: string;
   display_name: string;
   is_admin: boolean;
+  oidc_bound?: boolean;
+  oidc_issuer?: string | null;
+};
+
+export type AuthConfig = {
+  authMode: 'local' | 'hybrid' | 'oidc';
+  passwordLoginEnabled: boolean;
+  oidcEnabled: boolean;
+  oidcProviderName: string;
 };
 
 export type LoginInput = { email: string; password: string };
@@ -18,6 +27,17 @@ export type BootstrapInput = {
 };
 
 export const getSetupStatus = () => apiRequest<{ requires_setup: boolean }>('/setup/status');
+export const getAuthConfig = () => apiRequest<AuthConfig>('/auth/config');
+export const getOidcLoginUrl = (returnTo = '/') =>
+  `${API_BASE_URL}/auth/oidc/login?returnTo=${encodeURIComponent(returnTo)}`;
+export const startOidcBind = (returnTo = '/settings') =>
+  apiRequest<{ authorizationUrl: string }>('/auth/oidc/bind', {
+    method: 'POST',
+    body: JSON.stringify({ returnTo }),
+  });
+export const unbindOidc = () => apiRequest<User>('/auth/oidc/binding', { method: 'DELETE' });
+export const revokeAllSessions = () =>
+  apiRequest<void>('/auth/sessions/revoke-all', { method: 'POST' });
 export const getMe = () => apiRequest<User>('/auth/me');
 export const updateProfile = (input: UpdateProfileInput) =>
   apiRequest<User>('/auth/profile', { method: 'PATCH', body: JSON.stringify(input) });

@@ -1,6 +1,6 @@
 from app.models.asset import Account, MonthlySnapshot, Project
 from app.models.audit import AuditLog
-from app.models.auth import AuthSession
+from app.models.auth import AuthSession, OidcAuthState, UserOidcIdentity
 from app.models.configuration import AppSetting, Currency, UserCurrency
 from app.models.debt import DebtEvent, DebtItem
 from app.models.expense import Expense
@@ -26,10 +26,12 @@ __all__ = [
     "Institution",
     "ImportJob",
     "MonthlySnapshot",
+    "OidcAuthState",
     "Project",
     "ReceiptDevice",
     "Receipt",
     "ReceiptPairing",
     "User",
     "UserCurrency",
+    "UserOidcIdentity",
 ]

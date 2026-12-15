@@ -16,6 +16,23 @@ class UserResponse(BaseModel):
     email: EmailStr
     display_name: str
     is_admin: bool
+    oidc_bound: bool = False
+    oidc_issuer: str | None = None
+
+
+class AuthConfigResponse(BaseModel):
+    auth_mode: str = Field(serialization_alias="authMode")
+    password_login_enabled: bool = Field(serialization_alias="passwordLoginEnabled")
+    oidc_enabled: bool = Field(serialization_alias="oidcEnabled")
+    oidc_provider_name: str = Field(serialization_alias="oidcProviderName")
+
+
+class OidcBindStartRequest(BaseModel):
+    return_to: str | None = Field(default="/settings", max_length=512, alias="returnTo")
+
+
+class OidcBindStartResponse(BaseModel):
+    authorization_url: str = Field(serialization_alias="authorizationUrl")
 
 
 class SetupStatusResponse(BaseModel):
@@ -26,7 +43,10 @@ class BootstrapRequest(BaseModel):
     bootstrap_token: str = Field(min_length=1, alias="bootstrapToken")
     email: EmailStr
     display_name: DisplayName = Field(alias="displayName")
-    password: str = Field(min_length=12, max_length=256)
+    password: str | None = Field(default=None, min_length=12, max_length=256)
+    oidc_subject: str | None = Field(
+        default=None, min_length=1, max_length=255, alias="oidcSubject"
+    )
 
 
 class LoginRequest(BaseModel):
