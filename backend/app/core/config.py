@@ -1,5 +1,6 @@
 from functools import lru_cache
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, StringConstraints, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -37,6 +38,22 @@ class Settings(BaseSettings):
     voice_correction_model: AIModel = "gemini-3.8-flash"
     receipt_timeout_seconds: float = Field(default=45, ge=1, le=50)
     receipt_requests_per_minute: int = Field(default=6, ge=1, le=30)
+    auth_mode: Literal["local", "hybrid", "oidc"] = "local"
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: SecretStr = SecretStr("")
+    oidc_redirect_uri: str = ""
+    oidc_scopes: str = "openid profile email"
+    oidc_provider_name: str = "Pocket ID"
+    oidc_timeout_seconds: float = Field(default=10.0, ge=1, le=30)
+
+    @property
+    def oidc_enabled(self) -> bool:
+        return self.auth_mode in ("hybrid", "oidc")
+
+    @property
+    def password_login_enabled(self) -> bool:
+        return self.auth_mode in ("local", "hybrid")
 
     @model_validator(mode="after")
     def reject_unsafe_production_secrets(self) -> "Settings":
@@ -57,6 +74,55 @@ class Settings(BaseSettings):
             raise ValueError(
                 "production BOOTSTRAP_TOKEN must be a random value of at least 24 characters"
             )
+        return self
+
+    @model_validator(mode="after")
+    def validate_oidc_settings(self) -> "Settings":
+        self.oidc_issuer = self.oidc_issuer.strip().rstrip("/")
+        self.oidc_client_id = self.oidc_client_id.strip()
+        self.oidc_redirect_uri = self.oidc_redirect_uri.strip()
+        self.oidc_provider_name = self.oidc_provider_name.strip() or "Pocket ID"
+        self.oidc_scopes = " ".join(self.oidc_scopes.split()) or "openid profile email"
+
+        if not self.oidc_enabled:
+            return self
+
+        if not self.oidc_issuer:
+            raise ValueError("OIDC_ISSUER is required when AUTH_MODE enables OIDC")
+        if not self.oidc_client_id:
+            raise ValueError("OIDC_CLIENT_ID is required when AUTH_MODE enables OIDC")
+        if not self.oidc_client_secret.get_secret_value().strip():
+            raise ValueError("OIDC_CLIENT_SECRET is required when AUTH_MODE enables OIDC")
+
+        is_prod = self.app_env.casefold() == "production"
+        allowed_schemes = ("https",) if is_prod else ("http", "https")
+
+        parsed_issuer = urlsplit(self.oidc_issuer)
+        if (
+            parsed_issuer.scheme not in allowed_schemes
+            or not parsed_issuer.netloc
+            or parsed_issuer.query
+            or parsed_issuer.fragment
+        ):
+            raise ValueError("OIDC_ISSUER must be a valid HTTP(S) URL without query or fragment")
+
+        if not self.oidc_redirect_uri:
+            self.oidc_redirect_uri = f"{self.app_base_url.rstrip('/')}/api/v1/auth/oidc/callback"
+
+        parsed_redirect = urlsplit(self.oidc_redirect_uri)
+        if (
+            parsed_redirect.scheme not in allowed_schemes
+            or not parsed_redirect.netloc
+            or parsed_redirect.query
+            or parsed_redirect.fragment
+        ):
+            raise ValueError(
+                "OIDC_REDIRECT_URI must be an exact HTTP(S) URL without query or fragment"
+            )
+
+        if "openid" not in self.oidc_scopes.split():
+            raise ValueError("OIDC_SCOPES must include 'openid'")
+
         return self
 
 

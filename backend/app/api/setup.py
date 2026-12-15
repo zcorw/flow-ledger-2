@@ -1,3 +1,4 @@
+import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -9,11 +10,13 @@ from app.core.errors import ApiError
 from app.core.security import hash_password
 from app.db.session import get_db
 from app.models.audit import AuditLog
+from app.models.auth import UserOidcIdentity
 from app.models.configuration import AppSetting, Currency, UserCurrency
 from app.models.institution import Institution
 from app.models.user import User
 from app.schemas.auth import BootstrapRequest, SetupStatusResponse, UserResponse
 from app.services.auth import create_session, set_session_cookie, tokens_match
+from app.services.oidc import build_user_response
 
 router = APIRouter()
 
@@ -55,14 +58,43 @@ def bootstrap(
         db.commit()
         raise ApiError(403, "INVALID_BOOTSTRAP_TOKEN", "初始化令牌无效")
 
+    oidc_issuer: str | None = None
+    oidc_subject: str | None = None
+    if settings.auth_mode == "oidc":
+        if not payload.oidc_subject or not payload.oidc_subject.strip():
+            raise ApiError(
+                403,
+                "PASSWORD_AUTH_DISABLED",
+                "纯 OIDC 模式下初始化必须提供 OIDC Subject 绑定",
+            )
+        oidc_issuer = settings.oidc_issuer
+        oidc_subject = payload.oidc_subject.strip()
+        raw_password = secrets.token_urlsafe(48)
+    else:
+        if not payload.password:
+            raise ApiError(422, "VALIDATION_ERROR", "请设置至少 12 位的管理员密码")
+        raw_password = payload.password
+        if settings.oidc_enabled and payload.oidc_subject and payload.oidc_subject.strip():
+            oidc_issuer = settings.oidc_issuer
+            oidc_subject = payload.oidc_subject.strip()
+
     user = User(
         email=str(payload.email).casefold(),
-        password_hash=hash_password(payload.password),
+        password_hash=hash_password(raw_password),
         display_name=payload.display_name,
         is_admin=True,
     )
     db.add(user)
     db.flush()
+
+    if oidc_issuer and oidc_subject:
+        db.add(
+            UserOidcIdentity(
+                user_id=user.id,
+                issuer=oidc_issuer,
+                subject=oidc_subject,
+            )
+        )
 
     for code, name, symbol, sort_order in DEFAULT_CURRENCIES:
         db.add(
@@ -106,4 +138,4 @@ def bootstrap(
     db.commit()
     db.refresh(user)
     set_session_cookie(response, token, settings)
-    return UserResponse.model_validate(user)
+    return build_user_response(db, user)
