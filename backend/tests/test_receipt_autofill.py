@@ -4,6 +4,7 @@ import hashlib
 import uuid
 from datetime import date
 
+import pytest
 from sqlalchemy import select
 
 from app.db.session import get_session_factory
@@ -13,10 +14,15 @@ from app.models.institution import Institution
 from app.models.receipt import Receipt
 from app.models.user import User
 from app.schemas.receipt import ReceiptCandidate
+from app.services.backup import (
+    build_backup_payload,
+    restore_backup_payload,
+    validate_backup_payload,
+)
 from app.services.receipt_autofill import _account_label, autofill_from_history
 from tests.test_expenses import bootstrap
 from tests.test_receipt import HEADERS, URL, response_body, synthetic_image
-from tests.test_receipt_devices import grant, upload
+from tests.test_receipt_devices import BASE, grant, upload
 
 pytest_plugins = ["tests.test_receipt", "tests.test_receipt_devices"]
 
@@ -473,3 +479,69 @@ def test_device_recognition_endpoint_also_autofills_from_history(rig, monkeypatc
         "已参考过往近似单据（合成商户）补全币种、分类、支付账户" in w
         for w in body["warnings"]
     )
+    receipt_id = res.headers["X-Receipt-Id"]
+    path = "/api/v1/receipts/" + receipt_id
+    detail = owner.get(path).json()
+    assert owner.get("/api/v1/receipts").json()["items"] == [detail]
+    assert detail["category"] == "food" and detail["accountId"] == wallet["id"]
+    assert detail["draftRevision"] == 0 and detail["draftValues"] is None
+    assert detail["expenseId"] is None
+
+    # Only a note requires the glasses to write a draft after recognition.
+    values = {key: value for key, value in body.items() if key != "warnings"}
+    saved = device.post(
+        BASE + "/receipt-drafts",
+        headers={"Authorization": "Bearer " + token},
+        json={
+            "receiptId": receipt_id,
+            "expectedRevision": 0,
+            "requestKey": str(uuid.uuid4()),
+            "values": {**values, "note": "午餐"},
+        },
+    )
+    assert saved.status_code == 200
+    updated = owner.get(path).json()
+    assert updated["expenseId"] is None and updated["draftRevision"] == 1
+    draft = updated["draftValues"]
+    assert draft["category"] == "food" and draft["accountId"] == wallet["id"]
+    assert draft["note"] == "午餐"
+
+
+def test_archived_suggestions_respect_account_eligibility_and_old_backups(rig):
+    owner, device, _, _ = rig
+    wallet = _create_account(owner, name="钱包")
+    _add_expense(owner, merchant="合成商户", category="food", account_id=wallet["id"])
+    response = upload(device, grant(rig)["accessToken"])
+    path = "/api/v1/receipts/" + response.headers["X-Receipt-Id"]
+    original = owner.get(path + "/image").content
+    with get_session_factory()() as db:
+        uid = db.scalar(select(User.id))
+        backup = build_backup_payload(db, uid)
+        row = backup["tables"]["receipts"][0]
+        assert row["suggested_account_id"] == wallet["id"]
+        assert row["suggested_category"] == "food"
+        db.get(Account, uuid.UUID(wallet["id"])).is_active = False
+        db.commit()
+        assert owner.get(path).json()["accountId"] == ""
+        assert owner.get("/api/v1/receipts").json()["items"][0]["accountId"] == ""
+        validate_backup_payload(backup)
+        restore_backup_payload(db, uid, backup)
+        db.commit()
+        assert owner.get(path).json()["accountId"] == wallet["id"]
+        assert owner.get(path).json()["category"] == "food"
+
+        row["suggested_account_id"] = str(uuid.uuid4())
+        with pytest.raises(ValueError, match="候选账户"):
+            validate_backup_payload(backup)
+        del row["suggested_account_id"]
+        row["suggested_category"] = "unknown"
+        with pytest.raises(ValueError, match="候选分类"):
+            validate_backup_payload(backup)
+        del row["suggested_category"]
+        validate_backup_payload(backup)
+        restore_backup_payload(db, uid, backup)
+        db.commit()
+        legacy = owner.get(path).json()
+        assert legacy["accountId"] == legacy["category"] == ""
+        assert owner.get(path + "/image").content == original
+        assert db.scalar(select(Expense)).account_id == uuid.UUID(wallet["id"])

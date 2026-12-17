@@ -10,6 +10,7 @@ export type StoredReceipt = {
   id: string; createdAt: string; status: 'recognizing' | 'recognized' | 'failed';
   mimeType: string; byteLength: number; sha256: string; expenseId: string | null;
   amount: string; expenseDate: string; currencyCode: string; merchant: string;
+  category?: Category | ''; accountId?: string;
   warnings: string[]; failureCode: string;
   draftValues?: ReceiptDraftValues | null; draftRevision?: number;
 };

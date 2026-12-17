@@ -4,7 +4,7 @@ import json
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, get_args
 
 from sqlalchemy import Date, DateTime, LargeBinary, Numeric, Uuid, delete, select
 from sqlalchemy.orm import Session
@@ -19,7 +19,7 @@ from app.models.fx import FxRate, FxSyncRun
 from app.models.institution import Institution
 from app.models.operations import BackupExport
 from app.models.receipt import Receipt
-from app.schemas.expense import ExpenseFields
+from app.schemas.expense import ExpenseCategory, ExpenseFields
 
 USER_TABLES = {
     "user_currencies": UserCurrency,
@@ -146,13 +146,16 @@ def validate_backup_payload(payload: dict[str, Any]) -> None:
                 "warnings": row.get("warnings"),
             }
         )
+        suggested_id = row.get("suggested_account_id")
+        if suggested_id is not None and str(suggested_id) not in account_ids:
+            raise ValueError("单据候选账户不属于该备份")
+        category = row.get("suggested_category")
+        if category is not None and category not in get_args(ExpenseCategory):
+            raise ValueError("单据候选分类无效")
         revision = row.get("draft_revision", 0)
         if type(revision) is not int or revision < 0:
             raise ValueError("草稿版本无效")
         if revision:
-            from typing import get_args
-
-            from app.schemas.expense import ExpenseCategory
             from app.schemas.receipt_review import ReviewFields
 
             draft = ReviewFields.model_validate(row.get("draft_values"))
