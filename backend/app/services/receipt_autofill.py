@@ -8,7 +8,9 @@ from typing import get_args
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.models.asset import Account
 from app.models.expense import Expense
+from app.models.institution import Institution
 from app.models.receipt import Receipt
 from app.schemas.expense import ExpenseCategory
 from app.schemas.receipt import ReceiptCandidate
@@ -19,6 +21,14 @@ HISTORY_SCAN_LIMIT = 500
 SIMILARITY_THRESHOLD = 0.72
 SIMILARITY_LEAD = 0.15
 CURRENCY_MISSING_WARNING = "币种不明确，请手工选择。"
+
+
+def _account_label(name: str, institution: str | None) -> str:
+    label = name
+    if institution:
+        label = institution if name in ("资产账户", institution) else f"{institution} · {name}"
+    # The glasses slice at 150 JavaScript UTF-16 units. Avoid splitting a surrogate pair.
+    return label.encode("utf-16-le")[:300].decode("utf-16-le", errors="ignore").removesuffix(" · ")
 
 
 @dataclass(frozen=True)
@@ -153,8 +163,19 @@ def autofill_from_history(
         return candidate
 
     enabled_currencies = enabled_currency_codes(db, user_id)
-    accounts = db.scalars(receipt_field_review.payment_accounts(user_id)).all()
-    accounts_by_id = {str(account.id): account.name for account in accounts}
+    accounts = db.execute(
+        receipt_field_review.payment_accounts(user_id)
+        .with_only_columns(Account.id, Account.name, Institution.name)
+        .outerjoin_from(
+            Account,
+            Institution,
+            (Institution.id == Account.institution_id) & (Institution.user_id == user_id),
+        )
+    )
+    accounts_by_id = {
+        str(account_id): _account_label(name, institution)
+        for account_id, name, institution in accounts
+    }
     valid_categories = set(get_args(ExpenseCategory)) - {"uncategorized"}
 
     groups = _collect_history(

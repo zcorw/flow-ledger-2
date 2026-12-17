@@ -23,6 +23,10 @@ class Receipt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     expense_date: Mapped[str] = mapped_column(String(32), default="")
     currency_code: Mapped[str] = mapped_column(String(16), default="")
     merchant: Mapped[str] = mapped_column(String(150), default="")
+    suggested_category: Mapped[str | None] = mapped_column(String(30))
+    suggested_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("accounts.id", ondelete="SET NULL")
+    )
     warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
     failure_code: Mapped[str] = mapped_column(String(64), default="")
     draft_values: Mapped[dict | None] = mapped_column(JSON, nullable=True)

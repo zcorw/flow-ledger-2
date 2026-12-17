@@ -8,12 +8,14 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import CurrentAuthDependency
 from app.core.errors import ApiError
 from app.db.session import get_db
+from app.models.asset import Account
 from app.models.expense import Expense
 from app.models.receipt import Receipt
 from app.schemas.receipt import ReceiptBatchDeleteRequest, ReceiptBatchDeleteResponse
 from app.schemas.receipt_review import DraftRequest
 from app.services import receipt_draft
 from app.services.receipt_deletion import delete_unlinked_receipts
+from app.services.receipt_field_review import payment_accounts
 
 router = APIRouter()
 Db = Annotated[Session, Depends(get_db)]
@@ -26,7 +28,16 @@ def owned_receipt(db: Session, user_id: uuid.UUID, receipt_id: uuid.UUID) -> Rec
     return item
 
 
-def metadata(item: Receipt, expense_id: uuid.UUID | None = None):
+def available_suggestions(db: Session, user_id: uuid.UUID, rows: list[Receipt]) -> set[uuid.UUID]:
+    # Recheck eligibility at read time, in one query for the whole page.
+    ids = {row.suggested_account_id for row in rows if row.suggested_account_id}
+    if not ids:
+        return set()
+    query = payment_accounts(user_id).with_only_columns(Account.id).where(Account.id.in_(ids))
+    return set(db.scalars(query))
+
+
+def metadata(item: Receipt, expense_id: uuid.UUID | None, available: set[uuid.UUID]):
     return {
         "id": str(item.id),
         "createdAt": item.created_at.isoformat(),
@@ -39,6 +50,10 @@ def metadata(item: Receipt, expense_id: uuid.UUID | None = None):
         "expenseDate": item.expense_date,
         "currencyCode": item.currency_code,
         "merchant": item.merchant,
+        "category": item.suggested_category or "",
+        "accountId": (
+            str(item.suggested_account_id) if item.suggested_account_id in available else ""
+        ),
         "warnings": item.warnings,
         "failureCode": item.failure_code,
         "draftValues": item.draft_values,
@@ -91,8 +106,9 @@ def list_receipts(
         if rows
         else {}
     )
+    available = available_suggestions(db, auth.user.id, rows)
     return {
-        "items": [metadata(row, links.get(row.id)) for row in rows],
+        "items": [metadata(row, links.get(row.id), available) for row in rows],
         "total": db.scalar(select(func.count()).select_from(query.subquery())),
     }
 
@@ -107,7 +123,7 @@ def get_receipt(receipt_id: uuid.UUID, auth: CurrentAuthDependency, db: Db, resp
             Expense.receipt_id == receipt_id,
         )
     )
-    return metadata(item, linked)
+    return metadata(item, linked, available_suggestions(db, auth.user.id, [item]))
 
 
 @router.get("/{receipt_id}/image")

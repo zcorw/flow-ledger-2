@@ -133,6 +133,8 @@ async def recognize_receipt_request(
     receipt.status = "recognized"
     receipt.amount, receipt.expense_date = result.amount, result.expenseDate
     receipt.currency_code, receipt.merchant = result.currencyCode, result.merchant
+    receipt.suggested_category = result.category or None
+    receipt.suggested_account_id = uuid.UUID(result.accountId) if result.accountId else None
     receipt.warnings = result.warnings
     db.commit()
     if response is not None:

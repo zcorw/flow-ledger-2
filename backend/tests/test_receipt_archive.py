@@ -4,13 +4,16 @@ import base64
 import hashlib
 import uuid
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 import pytest
+from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from alembic import command
 from app.core.config import get_settings
 from app.core.security import SESSION_COOKIE_NAME
 from app.db.session import get_session_factory
@@ -30,6 +33,43 @@ from tests.test_receipt import provider, synthetic_image  # noqa: F401
 
 URL = "/api/v1/expenses/receipt-recognition"
 pytestmark = pytest.mark.usefixtures("provider")
+
+
+def test_suggestion_migration_preserves_old_receipts(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    url = f"sqlite+pysqlite:///{(tmp_path / 'archive.db').as_posix()}"
+    monkeypatch.setattr(get_settings(), "database_url", url)
+    config = Config(str(root / "alembic.ini"))
+    config.set_main_option("script_location", str(root / "alembic"))
+    command.upgrade(config, "0017_oidc_identities")
+    engine = create_engine(url)
+    image = synthetic_image()
+    with engine.begin() as db:
+        db.execute(
+            text(
+                "INSERT INTO receipts (id,user_id,original_image,mime_type,byte_length,sha256,"
+                "status,amount,expense_date,currency_code,merchant,warnings,failure_code,"
+                "created_at,updated_at) VALUES (:id,:uid,:image,'image/png',:size,:hash,"
+                "'recognized','15','2026-11-01','JPY','Old','[]','',"
+                "CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"
+            ),
+            {
+                "id": uuid.uuid4().hex,
+                "uid": uuid.uuid4().hex,
+                "image": image,
+                "size": len(image),
+                "hash": hashlib.sha256(image).hexdigest(),
+            },
+        )
+    command.upgrade(config, "0018_receipt_suggestions")
+    with engine.connect() as db:
+        assert db.execute(
+            text("SELECT original_image,suggested_category,suggested_account_id FROM receipts")
+        ).one() == (image, None, None)
+    command.downgrade(config, "0017_oidc_identities")
+    with engine.connect() as db:
+        assert db.scalar(text("SELECT original_image FROM receipts")) == image
+    engine.dispose()
 
 
 def upload(client, raw, mime="image/png"):

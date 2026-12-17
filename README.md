@@ -57,6 +57,8 @@ The development branch adds versioned receipt drafts (migration `0014_receipt_dr
 
 Open **Daily Expenses → Recognized receipts** to review uploaded originals and their results, including incomplete or failed recognition. A saved expense can reference its receipt and open the same original. Uploaded bytes are stored in the VPS PostgreSQL persistent volume, included in full backups, and available only to the signed-in owner. No expense is created automatically. Web JSON backups include images (64 MiB limit); larger archives use server full backups. New deployment requires migration `0013_receipt_originals`. Older photos that were never saved cannot be recovered. See [original receipt storage](docs/receipt-originals.md).
 
+After migration `0018_receipt_suggestions`, glasses show the institution for matched payment accounts when available. New receipts retain the suggested category and account even without a note. Both web review forms use the saved draft first, including fields you cleared.
+
 ## Rokid Device Authorization
 
 The development branch adds `POST /api/v1/receipt-devices/review-correction` for user-initiated voice changes. It accepts a transcript and bounded current fields, calls the configured server-side model with a strict schema, validates account ownership and enabled currencies, and returns an unsaved candidate with changed fields and warnings. No audio or raw provider response is stored and no accounting entry is created. Deploy the paired website/backend and new glasses package before using it.
