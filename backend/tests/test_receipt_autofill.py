@@ -13,7 +13,7 @@ from app.models.institution import Institution
 from app.models.receipt import Receipt
 from app.models.user import User
 from app.schemas.receipt import ReceiptCandidate
-from app.services.receipt_autofill import autofill_from_history
+from app.services.receipt_autofill import _account_label, autofill_from_history
 from tests.test_expenses import bootstrap
 from tests.test_receipt import HEADERS, URL, response_body, synthetic_image
 from tests.test_receipt_devices import grant, upload
@@ -21,17 +21,25 @@ from tests.test_receipt_devices import grant, upload
 pytest_plugins = ["tests.test_receipt", "tests.test_receipt_devices"]
 
 
+def test_glasses_label_keeps_unassigned_names_and_fits_device_review():
+    assert _account_label("现金钱包", None) == "现金钱包"
+    assert _account_label("乙银行", "乙银行") == "乙银行"
+    assert _account_label("资产账户", "银" * 149 + "💳") == "银" * 149
+    assert _account_label("卡" * 150, "乙银行") == "乙银行 · " + "卡" * 144
+
+
 def _create_account(
     client,
     *,
     name: str,
+    institution_name: str | None = None,
     can_be_payment_account: bool = True,
     is_active: bool = True,
 ) -> dict:
     institution = client.post(
         "/api/v1/institutions",
         json={
-            "name": f"{name}机构",
+            "name": institution_name or f"{name}机构",
             "institutionType": "bank",
             "canBePaymentAccount": can_be_payment_account,
         },
@@ -105,7 +113,7 @@ def test_web_recognition_autofills_blank_stable_fields_without_touching_amount_o
     assert body["currencyCode"] == "JPY"
     assert body["category"] == "groceries"
     assert body["accountId"] == wallet["id"]
-    assert body["accountName"] == "常用支付卡"
+    assert body["accountName"] == "常用支付卡机构 · 常用支付卡"
     assert "币种不明确，请手工选择。" not in body["warnings"]
     assert any(
         "已参考过往近似单据（lawson渋谷店）补全币种、分类、支付账户" in w
@@ -184,7 +192,7 @@ def test_autofill_priority_expenses_over_receipts_and_never_overwrites_ocr(clien
         assert res1.currencyCode == "USD"
         assert res1.category == "entertainment"
         assert res1.accountId == older_acc["id"]
-        assert res1.accountName == "旧账户"
+        assert res1.accountName == "旧账户机构 · 旧账户"
 
         # Fallback to prior receipt draft when no expense matches.
         res2 = autofill_from_history(
@@ -201,7 +209,7 @@ def test_autofill_priority_expenses_over_receipts_and_never_overwrites_ocr(clien
         assert res2.currencyCode == "JPY"
         assert res2.category == "food"
         assert res2.accountId == newer_acc["id"]
-        assert res2.accountName == "新账户"
+        assert res2.accountName == "新账户机构 · 新账户"
 
         # Excluding the only matching receipt itself yields no autofill.
         res3 = autofill_from_history(
@@ -430,7 +438,8 @@ def test_autofill_ignores_deleted_expenses_ineligible_accounts_disabled_currenci
 
 def test_device_recognition_endpoint_also_autofills_from_history(rig, monkeypatch):
     owner, device, _, _ = rig
-    wallet = _create_account(owner, name="眼镜常用卡")
+    _create_account(owner, name="资产账户", institution_name="甲银行")
+    wallet = _create_account(owner, name="资产账户", institution_name="乙银行")
     _add_expense(
         owner,
         merchant="合成商户",
@@ -459,7 +468,7 @@ def test_device_recognition_endpoint_also_autofills_from_history(rig, monkeypatc
     assert body["currencyCode"] == "CNY"
     assert body["category"] == "food"
     assert body["accountId"] == wallet["id"]
-    assert body["accountName"] == "眼镜常用卡"
+    assert body["accountName"] == "乙银行"
     assert any(
         "已参考过往近似单据（合成商户）补全币种、分类、支付账户" in w
         for w in body["warnings"]
