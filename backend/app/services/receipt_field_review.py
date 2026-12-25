@@ -44,6 +44,14 @@ CURRENCIES = {
 }
 
 
+def account_label(name: str, institution: str | None) -> str:
+    label = name
+    if institution:
+        label = institution if name in ("资产账户", institution) else f"{institution} · {name}"
+    # The glasses slice at 150 JavaScript UTF-16 units. Avoid splitting a surrogate pair.
+    return label.encode("utf-16-le")[:300].decode("utf-16-le", errors="ignore").removesuffix(" · ")
+
+
 def payment_accounts(user_id: uuid.UUID):
     eligible_institutions = select(Institution.id).where(
         Institution.user_id == user_id, Institution.can_be_payment_account.is_(True)
@@ -55,10 +63,34 @@ def payment_accounts(user_id: uuid.UUID):
     )
 
 
+def payment_account_rows(
+    db: Session, user_id: uuid.UUID, *, limit: int | None = None
+) -> list[tuple[Account, str | None]]:
+    statement = (
+        payment_accounts(user_id)
+        .with_only_columns(Account, Institution.name)
+        .outerjoin(
+            Institution,
+            (Institution.id == Account.institution_id) & (Institution.user_id == user_id),
+        )
+        .order_by(Institution.name, Account.name, Account.id)
+    )
+    if limit is not None:
+        statement = statement.limit(limit)
+    return list(db.execute(statement).all())
+
+
 def options(db: Session, user_id: uuid.UUID) -> dict:
     # Do not silently truncate accounts: every eligible active owned choice is returned.
-    accounts = db.scalars(payment_accounts(user_id).order_by(Account.name, Account.id)).all()
-    counts = Counter(a.name for a in accounts)
+    rows = payment_account_rows(db, user_id)
+    labeled = sorted(
+        (
+            (account, institution, account_label(account.name, institution))
+            for account, institution in rows
+        ),
+        key=lambda item: (item[2], str(item[0].id)),
+    )
+    counts = Counter(base for _, _, base in labeled)
     return {
         "version": 1,
         "categories": [
@@ -76,11 +108,23 @@ def options(db: Session, user_id: uuid.UUID) -> dict:
         ],
         "accounts": [
             {
-                "value": str(a.id),
-                "label": a.name + (" · " + str(a.id)[-6:] if counts[a.name] > 1 else ""),
-                "aliases": [a.name],
+                "value": str(account.id),
+                "label": base + (" · " + str(account.id)[-6:] if counts[base] > 1 else ""),
+                "aliases": list(
+                    dict.fromkeys(
+                        [
+                            base,
+                            *([institution] if institution else []),
+                            *(
+                                [account.name]
+                                if not institution or account.name != "资产账户"
+                                else []
+                            ),
+                        ]
+                    )
+                ),
             }
-            for a in accounts
+            for account, institution, base in labeled
         ],
     }
 
@@ -98,8 +142,8 @@ def choice_payload(text: str) -> str:
 
 
 def names_disabled_payment_account(db: Session, user_id: uuid.UUID, transcript: str) -> bool:
-    names = db.scalars(
-        select(Account.name)
+    rows = db.execute(
+        select(Account.name, Institution.name)
         .join(Institution, Institution.id == Account.institution_id)
         .where(
             Account.user_id == user_id,
@@ -107,9 +151,16 @@ def names_disabled_payment_account(db: Session, user_id: uuid.UUID, transcript: 
             Institution.user_id == user_id,
             Institution.can_be_payment_account.is_(False),
         )
-    )
+    ).all()
     text = normalized(transcript)
     exact = {text, choice_payload(text)} - {""}
+    names = []
+    for account_name, institution_name in rows:
+        names.append(account_label(account_name, institution_name))
+        if institution_name:
+            names.append(institution_name)
+        if account_name and account_name != "资产账户":
+            names.append(account_name)
     return any(normalized(name) in exact for name in names)
 
 
