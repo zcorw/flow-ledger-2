@@ -8,7 +8,7 @@ from app.models.expense import Expense
 from app.models.user import User
 from app.services import receipt_field_review as fields
 from app.services import receipt_review as review
-from tests.test_receipt_devices import BASE, grant
+from tests.test_receipt_devices import BASE, grant, upload
 from tests.test_receipt_review import patch
 
 pytest_plugins = ["tests.test_receipt_devices"]
@@ -251,3 +251,73 @@ def test_receipt_options_and_voice_changes_exclude_ineligible_institution_accoun
     assert response.status_code == 200
     assert response.json()["values"]["accountId"] == ""
     assert response.json()["warnings"]
+
+
+def test_account_options_and_saved_drafts_display_institution_names_instead_of_generic_asset_label(
+    rig,
+):
+    owner, device, _, _ = rig
+    paypay = owner.post(
+        "/api/v1/institutions",
+        json={"name": "PayPay", "institutionType": "cash", "canBePaymentAccount": True},
+    )
+    assert paypay.status_code == 201
+    rakuten = owner.post(
+        "/api/v1/institutions",
+        json={"name": "楽天カード", "institutionType": "bank", "canBePaymentAccount": True},
+    )
+    assert rakuten.status_code == 201
+    cmb = owner.post(
+        "/api/v1/institutions",
+        json={"name": "招商银行", "institutionType": "bank", "canBePaymentAccount": True},
+    )
+    assert cmb.status_code == 201
+    paypay_acc = owner.post(
+        "/api/v1/accounts",
+        json={
+            "name": "资产账户",
+            "accountType": "cash_wallet",
+            "institutionId": paypay.json()["id"],
+        },
+    ).json()
+    rakuten_acc = owner.post(
+        "/api/v1/accounts",
+        json={
+            "name": "资产账户",
+            "accountType": "savings",
+            "institutionId": rakuten.json()["id"],
+        },
+    ).json()
+    cmb_acc = owner.post(
+        "/api/v1/accounts",
+        json={
+            "name": "信用卡8888",
+            "accountType": "savings",
+            "institutionId": cmb.json()["id"],
+        },
+    ).json()
+    cash_acc = account(owner, "现金钱包")
+
+    token = grant(rig)["accessToken"]
+    auth = {"Authorization": "Bearer " + token}
+    choices = device.get(BASE + "/review-options", headers=auth).json()["accounts"]
+    by_id = {item["value"]: item["label"] for item in choices}
+    assert by_id[paypay_acc["id"]] == "PayPay"
+    assert by_id[rakuten_acc["id"]] == "楽天カード"
+    assert by_id[cmb_acc["id"]] == "招商银行 · 信用卡8888"
+    assert by_id[cash_acc["id"]] == "现金钱包"
+
+    # Saving a draft with the selected account preserves the institution label (not "资产账户").
+    receipt_id = upload(device, token).headers["X-Receipt-Id"]
+    saved = device.post(
+        BASE + "/receipt-drafts",
+        headers=auth,
+        json={
+            "receiptId": receipt_id,
+            "requestKey": str(uuid.uuid4()),
+            "expectedRevision": 0,
+            "values": {"amount": "1408", "accountId": paypay_acc["id"], "accountName": "PayPay"},
+        },
+    )
+    assert saved.status_code == 200
+    assert saved.json()["values"]["accountName"] == "PayPay"

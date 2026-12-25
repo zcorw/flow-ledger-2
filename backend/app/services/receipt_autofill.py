@@ -23,12 +23,7 @@ SIMILARITY_LEAD = 0.15
 CURRENCY_MISSING_WARNING = "币种不明确，请手工选择。"
 
 
-def _account_label(name: str, institution: str | None) -> str:
-    label = name
-    if institution:
-        label = institution if name in ("资产账户", institution) else f"{institution} · {name}"
-    # The glasses slice at 150 JavaScript UTF-16 units. Avoid splitting a surrogate pair.
-    return label.encode("utf-16-le")[:300].decode("utf-16-le", errors="ignore").removesuffix(" · ")
+_account_label = receipt_field_review.account_label
 
 
 @dataclass(frozen=True)

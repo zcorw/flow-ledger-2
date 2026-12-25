@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.models.asset import Account
+from app.models.institution import Institution
 from app.schemas.expense import ExpenseCategory
 from app.schemas.receipt_review import CorrectionRequest, ReviewFields, VoicePatch
 from app.services import receipt_field_review
@@ -57,10 +58,18 @@ def validate_review(
             statement = select(Account).where(
                 Account.user_id == user_id, Account.is_active.is_(True)
             )
-        account = db.scalar(statement.where(Account.id == account_id))
-        if account is None:
+        row = db.execute(
+            statement.with_only_columns(Account, Institution.name)
+            .outerjoin(
+                Institution,
+                (Institution.id == Account.institution_id) & (Institution.user_id == user_id),
+            )
+            .where(Account.id == account_id)
+        ).first()
+        if row is None:
             raise ApiError(422, "REVIEW_ACCOUNT_INVALID", "账户不存在、已停用或不可用于支付")
-        data["accountName"] = account.name
+        account, institution_name = row
+        data["accountName"] = receipt_field_review.account_label(account.name, institution_name)
     return ReviewFields.model_validate(data)
 
 
@@ -87,13 +96,19 @@ def apply_patch(db: Session, user_id: uuid.UUID, current: ReviewFields, patch: V
         if patch.accountName == "":
             values.update(accountId="", accountName="")
         else:
-            matches = db.scalars(
-                receipt_field_review.payment_accounts(user_id).where(
-                    Account.name == patch.accountName
-                )
-            ).all()
+            labeled_rows = [
+                (account, inst, receipt_field_review.account_label(account.name, inst))
+                for account, inst in receipt_field_review.payment_account_rows(db, user_id)
+            ]
+            matches = [row for row in labeled_rows if row[2] == patch.accountName]
+            if not matches:
+                matches = [
+                    row
+                    for row in labeled_rows
+                    if row[0].name == patch.accountName or row[1] == patch.accountName
+                ]
             if len(matches) == 1:
-                values.update(accountId=str(matches[0].id), accountName=matches[0].name)
+                values.update(accountId=str(matches[0][0].id), accountName=matches[0][2])
             else:
                 notes.append("账户未匹配或存在同名账户，请说出明确账户，原值已保留。")
     return {
@@ -229,7 +244,7 @@ async def correct(db: Session, user_id: uuid.UUID, request: CorrectionRequest, s
                 "warnings": [],
                 "fieldOutcome": "unchanged",
             }
-    accounts = db.scalars(receipt_field_review.payment_accounts(user_id).limit(100)).all()
+    accounts = receipt_field_review.payment_account_rows(db, user_id, limit=100)
     patch = await infer_patch(
         {
             "transcript": request.transcript,
@@ -237,7 +252,10 @@ async def correct(db: Session, user_id: uuid.UUID, request: CorrectionRequest, s
             "current": current.model_dump(by_alias=True),
             "enabledCurrencies": sorted(enabled_currency_codes(db, user_id)),
             "categories": list(get_args(ExpenseCategory)),
-            "accounts": [{"name": account.name} for account in accounts],
+            "accounts": [
+                {"name": receipt_field_review.account_label(account.name, inst)}
+                for account, inst in accounts
+            ],
         },
         settings,
         str(user_id),
