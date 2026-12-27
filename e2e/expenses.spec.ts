@@ -425,4 +425,18 @@ test('base currency totals stay separate from original amounts and combine categ
   await page.getByRole('option', { name: 'JPY', exact: true }).click();
   await expect(total.getByText('CNY 50.00', { exact: true })).toBeVisible();
   await expect(original).not.toContainText('CNY');
+
+  // Export currently filtered results (until 2001-07-05, currency JPY) as XML
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: '导出 XML', exact: true }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toBe('expenses-until_2001-07-05-JPY.xml');
+  const xmlPath = await download.path();
+  expect(xmlPath).toBeTruthy();
+  const { readFile } = await import('node:fs/promises');
+  const xmlText = await readFile(xmlPath!, 'utf-8');
+  expect(xmlText).toContain('<expenseExport');
+  expect(xmlText).toContain('totalCount="1"');
+  expect(xmlText).toContain('<currencyCode>JPY</currencyCode>');
+  expect(xmlText).not.toContain('<currencyCode>CNY</currencyCode>');
 });

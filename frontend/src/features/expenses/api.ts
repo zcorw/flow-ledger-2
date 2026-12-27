@@ -1,4 +1,4 @@
-import { apiRequest } from '../../api/client';
+import { API_BASE_URL, ApiClientError, apiRequest } from '../../api/client';
 import type { Account } from '../assets/api';
 
 export const categories = {
@@ -36,6 +36,29 @@ export const listExpenses = (filters: Filters, page: number) => {
   Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
   return apiRequest<ExpenseList>(`/expenses?${params}`);
 };
+export async function exportExpensesXml(filters: Filters): Promise<{ blob: Blob; filename: string }> {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
+  const query = params.toString();
+  const response = await fetch(`${API_BASE_URL}/expenses/export.xml${query ? `?${query}` : ''}`, {
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: { code?: string; message?: string; details?: unknown[] };
+    };
+    throw new ApiClientError(
+      response.status,
+      body.error?.code ?? 'EXPORT_FAILED',
+      body.error?.message ?? '导出 XML 失败，请稍后重试',
+      body.error?.details ?? [],
+    );
+  }
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="([^"]+)"/);
+  const filename = match?.[1] ?? 'expenses.xml';
+  return { blob: await response.blob(), filename };
+}
 export type ExpenseAccount = Account & { institution_name?: string | null; can_be_payment_account?: boolean };
 export const getExpenseAccounts = () => apiRequest<ExpenseAccount[]>('/expenses/accounts');
 export const createExpense = (input: ExpenseInput) => apiRequest<Expense>('/expenses', { method: 'POST', body: JSON.stringify(input) });
