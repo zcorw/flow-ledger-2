@@ -33,6 +33,7 @@ from app.schemas.expense import (
     ExpenseResponse,
 )
 from app.schemas.receipt import ReceiptCandidate
+from app.services.expense_export import build_expenses_xml
 from app.services.fx import enabled_currency_codes, historical_rate_query
 from app.services.receipt import (
     MAX_IMAGE_BYTES,
@@ -227,6 +228,53 @@ def expense_accounts(auth: CurrentAuthDependency, db: DbDependency):
         )
         for account, institution_name, eligible in rows
     ]
+
+
+@router.get("/export.xml")
+def export_expenses_xml(
+    auth: CurrentAuthDependency,
+    db: DbDependency,
+    start_date: Annotated[date | None, Query(alias="startDate")] = None,
+    end_date: Annotated[date | None, Query(alias="endDate")] = None,
+    currency: Annotated[str | None, Query(pattern=r"^[A-Z]{3}$")] = None,
+    category: ExpenseCategory | None = None,
+) -> Response:
+    if start_date and end_date and start_date > end_date:
+        raise ApiError(400, "INVALID_DATE_RANGE", "开始日期不能晚于结束日期")
+    exported = build_expenses_xml(
+        db,
+        auth.user.id,
+        base_currency=get_settings().base_currency,
+        start_date=start_date,
+        end_date=end_date,
+        currency=currency,
+        category=category,
+    )
+    db.add(
+        AuditLog(
+            user_id=auth.user.id,
+            action="expense.exported",
+            entity_type="expense",
+            after_data={
+                "format": "xml",
+                "rowCount": exported.row_count,
+                "startDate": start_date.isoformat() if start_date else None,
+                "endDate": end_date.isoformat() if end_date else None,
+                "currency": currency,
+                "category": category,
+            },
+        )
+    )
+    db.commit()
+    return Response(
+        content=exported.content,
+        media_type="application/xml; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{exported.filename}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("")

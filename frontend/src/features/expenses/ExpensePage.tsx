@@ -1,4 +1,5 @@
 import AddOutlined from '@mui/icons-material/AddOutlined';
+import DownloadOutlined from '@mui/icons-material/DownloadOutlined';
 import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
 import {
   Alert, Box, Button, Card, CardContent,
@@ -15,7 +16,7 @@ import { ReceiptImage } from '../receipts/ReceiptImage';
 import { ApiClientError } from '../../api/client';
 import { getCurrencies } from '../settings/api';
 import {
-  categories, createExpense, deleteExpense, getExpenseAccounts, listExpenses, updateExpense,
+  categories, createExpense, deleteExpense, exportExpensesXml, getExpenseAccounts, listExpenses, updateExpense,
   type Category, type Expense, type ExpenseFields, type ExpenseList, type Filters,
 } from './api';
 import { canSelectExpenseAccount, expenseAccountLabel } from './accountLabel';
@@ -100,6 +101,7 @@ export function ExpensePage() {
   const [duplicate, setDuplicate] = useState(false);
   const [deleting, setDeleting] = useState<Expense | null>(null);
   const [notice, setNotice] = useState('');
+  const [exportError, setExportError] = useState('');
   const generation = useRef(0);
   const cancelOcr = useRef<(() => void) | null>(null);
   const saveLock = useRef(false);
@@ -127,6 +129,22 @@ export function ExpensePage() {
   const remove = useMutation({
     mutationFn: deleteExpense,
     onSuccess: async () => { setDeleting(null); setPage(0); setNotice('开销已删除'); await invalidate(); },
+  });
+  const exportXml = useMutation({
+    mutationFn: () => exportExpensesXml(filters),
+    onMutate: () => { setExportError(''); },
+    onSuccess: ({ blob, filename }) => {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setNotice(`已导出 ${filename}`);
+    },
+    onError: (error) => { setExportError(errorMessage(error)); },
   });
 
   const stopOcr = () => {
@@ -204,12 +222,21 @@ export function ExpensePage() {
         <Typography color="text.secondary" variant="body2" sx={{ mt: 0.75 }}>按原币记录消费，按基础币种查看总计和分类支出。</Typography></Box>
       <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap' }} useFlexGap>
         <Button component={RouterLink} to="/receipts">识别单据</Button>
+        <Button
+          variant="outlined"
+          startIcon={<DownloadOutlined />}
+          disabled={exportXml.isPending || listing.isPending || !listing.data?.total}
+          onClick={() => exportXml.mutate()}
+        >
+          {exportXml.isPending ? '导出中…' : '导出 XML'}
+        </Button>
         {hasDraft && <Button onClick={() => setOpen(true)}>继续草稿</Button>}
         <Button variant="contained" startIcon={<AddOutlined />} onClick={startNew}>记一笔</Button>
       </Stack>
     </Stack>
     <Alert severity="info">这里只记录实际消费，不自动扣减账户余额。转账、信用卡还款和退款请勿重复记为消费；本轮暂不处理退款冲销。</Alert>
     {notice && <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
+    {exportError && <Alert severity="error" onClose={() => setExportError('')}>{exportError}</Alert>}
     <Card><CardContent><Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 2 }}>
       <TextField label="开始日期" type="date" value={filters.startDate} onChange={(e) => setFilter({ startDate: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
       <TextField label="结束日期" type="date" value={filters.endDate} onChange={(e) => setFilter({ endDate: e.target.value })} slotProps={{ inputLabel: { shrink: true } }} />
