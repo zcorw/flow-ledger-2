@@ -1,7 +1,7 @@
 import AddOutlined from '@mui/icons-material/AddOutlined';
 import ReceiptLongOutlined from '@mui/icons-material/ReceiptLongOutlined';
 import {
-  Accordion, AccordionDetails, AccordionSummary, Alert, Box, Button, Card, CardContent,
+  Alert, Box, Button, Card, CardContent,
   Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel,
   LinearProgress, MenuItem, Pagination, Stack, Table, TableBody, TableCell, TableContainer,
   TableHead, TableRow, TextField, Typography, useMediaQuery, useTheme,
@@ -19,6 +19,7 @@ import {
   type Category, type Expense, type ExpenseFields, type ExpenseList, type Filters,
 } from './api';
 import { canSelectExpenseAccount, expenseAccountLabel } from './accountLabel';
+import { ExpenseSummaryCharts } from './ExpenseSummaryCharts';
 import { getReceiptStatus, recognizeReceipt, validateReceiptImage } from './ocr';
 import { formatExpenseAmount, localDate, validAmount, validCalendarDate } from './receiptParser';
 
@@ -223,6 +224,7 @@ export function ExpensePage() {
     {listing.isError && <Alert severity="error" action={<Button onClick={() => void listing.refetch()}>重试</Button>}>{errorMessage(listing.error)}</Alert>}
     {listing.data && <>
       <ExpenseTotals data={listing.data} />
+      {listing.data.total > 0 && <ExpenseSummaryCharts data={listing.data} />}
       {!listing.data.total ? <Card><CardContent sx={{ textAlign: 'center', py: 6 }}><ReceiptLongOutlined color="disabled" sx={{ fontSize: 40 }} />
         <Typography sx={{ my: 1 }}>这个范围还没有开销记录</Typography><Button onClick={startNew}>手工录入或选择票据图片</Button></CardContent></Card>
         : <Card>
@@ -245,20 +247,6 @@ export function ExpensePage() {
           </Stack>
         </Card>}
       {listing.data.total > 50 && <Pagination count={Math.ceil(listing.data.total / 50)} page={page + 1} onChange={(_, value) => setPage(value - 1)} aria-label="开销分页" />}
-      {listing.data.total > 0 && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2 }}>
-        <Accordion disableGutters><AccordionSummary><Typography component="h2" variant="subtitle2">按日汇总 ▾</Typography></AccordionSummary><AccordionDetails><Stack spacing={1}>{listing.data.by_day.map((row) => <Stack direction="row" sx={{ justifyContent: 'space-between' }} key={`${row.date}-${row.currency}`}><Typography variant="body2">{row.date}</Typography><Typography variant="body2">{money(row.amount, row.currency)}</Typography></Stack>)}</Stack></AccordionDetails></Accordion>
-        <Accordion disableGutters>
-          <AccordionSummary><Typography component="h2" variant="subtitle2">按分类汇总（{listing.data.base_total.currency}） ▾</Typography></AccordionSummary>
-          <AccordionDetails><Stack spacing={1}>
-            {listing.data.by_category.map((row) => <Stack direction="row" spacing={1} sx={{ justifyContent: 'space-between' }} key={row.category}>
-              <Typography variant="body2">{categories[row.category]}</Typography>
-              <Typography variant="body2" sx={{ fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>
-                {row.amount === null ? '缺少汇率' : baseMoney(row.amount, row.currency)}
-              </Typography>
-            </Stack>)}
-          </Stack></AccordionDetails>
-        </Accordion>
-      </Box>}
     </>}
 
     <Dialog open={open} onClose={close} fullScreen={mobile} fullWidth maxWidth="md" aria-labelledby="expense-dialog-title">
