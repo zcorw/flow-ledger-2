@@ -337,17 +337,18 @@ async def recognize(request: Request, response: Response, db: Db):
 
 
 @router.post("/receipt-recognition/jobs", response_model=ReceiptRecognitionJobResponse)
-async def submit_recognition_job(request: Request, response: Response, db: Db):
+async def submit_recognition_job(request: Request, response: Response):
     authorization = request.headers.get("authorization", "")
-    grant = devices.authenticate_device(db, authorization)
+    with receipt_job.db_session() as db:
+        grant = devices.authenticate_device(db, authorization)
 
-    def reauthorize() -> ReceiptDevice:
-        db.expire_all()
-        return devices.authenticate_device(db, authorization)
+        def reauthorize() -> ReceiptDevice:
+            db.expire_all()
+            return devices.authenticate_device(db, authorization)
 
-    status_code, payload = await receipt_job.submit_recognition_job(
-        request, grant, db, reauthorize
-    )
+        status_code, payload = await receipt_job.submit_recognition_job(
+            request, grant, db, reauthorize
+        )
     response.status_code = status_code
     response.headers["X-Receipt-Id"] = payload.receiptId
     return payload
@@ -357,11 +358,10 @@ async def submit_recognition_job(request: Request, response: Response, db: Db):
     "/receipt-recognition/jobs/{receipt_id}",
     response_model=ReceiptRecognitionJobResponse,
 )
-def poll_recognition_job(
-    receipt_id: uuid.UUID, request: Request, response: Response, db: Db
-):
-    grant = devices.authenticate_device(db, request.headers.get("authorization", ""))
-    status_code, payload = receipt_job.get_recognition_job(db, grant.user_id, receipt_id)
+def poll_recognition_job(receipt_id: uuid.UUID, request: Request, response: Response):
+    with receipt_job.db_session() as db:
+        grant = devices.authenticate_device(db, request.headers.get("authorization", ""))
+        status_code, payload = receipt_job.get_recognition_job(db, grant.user_id, receipt_id)
     response.status_code = status_code
     response.headers["X-Receipt-Id"] = payload.receiptId
     return payload

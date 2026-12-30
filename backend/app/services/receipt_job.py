@@ -1,9 +1,11 @@
 """Asynchronous receipt recognition jobs with polling status & stage progress."""
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import math
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -14,12 +16,13 @@ from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 from starlette.concurrency import run_in_threadpool
 
 from app.api import expenses as expenses_api
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
-from app.db.session import get_session_factory
+from app.db.session import get_engine, get_session_factory
 from app.models.asset import Account
 from app.models.common import utc_now
 from app.models.institution import Institution
@@ -70,6 +73,21 @@ class _JobState:
 _active_tasks: dict[uuid.UUID, asyncio.Task[None]] = {}
 _job_states: dict[uuid.UUID, _JobState] = {}
 _request_keys: dict[tuple[uuid.UUID, str], tuple[uuid.UUID, str, float]] = {}
+_static_pool_lock = threading.Lock()
+
+
+def _db_guard():
+    """Serialize DB access only when SQLite :memory: StaticPool shares one connection."""
+    if isinstance(get_engine().pool, StaticPool):
+        return _static_pool_lock
+    return contextlib.nullcontext()
+
+
+@contextlib.contextmanager
+def db_session():
+    with _db_guard():
+        with get_session_factory()() as session:
+            yield session
 
 
 def reset_runtime_state() -> None:
@@ -160,9 +178,11 @@ def _set_stage(receipt_id: uuid.UUID, stage: str, *, error_message: str = "") ->
 
 def _persist_job_failure(receipt_id: uuid.UUID, user_id: uuid.UUID, code: str) -> None:
     try:
-        with get_session_factory()() as db:
+        with db_session() as db:
             row = db.scalar(
-                select(Receipt).where(Receipt.id == receipt_id, Receipt.user_id == user_id)
+                select(Receipt).where(
+                    Receipt.id == receipt_id, Receipt.user_id == user_id
+                )
             )
             if row is not None and row.status == "recognizing":
                 row.status = "failed"
@@ -178,13 +198,17 @@ def _persist_job_failure(receipt_id: uuid.UUID, user_id: uuid.UUID, code: str) -
 def _persist_job_success(
     receipt_id: uuid.UUID, user_id: uuid.UUID, result: ReceiptCandidate
 ) -> None:
-    with get_session_factory()() as db:
+    with db_session() as db:
         row = db.scalar(
-            select(Receipt).where(Receipt.id == receipt_id, Receipt.user_id == user_id)
+            select(Receipt).where(
+                Receipt.id == receipt_id, Receipt.user_id == user_id
+            )
         )
         if row is None or row.status != "recognizing":
             return
-        enriched = autofill_from_history(db, user_id, result, exclude_receipt_id=row.id)
+        enriched = autofill_from_history(
+            db, user_id, result, exclude_receipt_id=row.id
+        )
         row.status = "recognized"
         row.amount = enriched.amount
         row.expense_date = enriched.expenseDate
@@ -250,6 +274,7 @@ def get_recognition_job(
     settings: Settings | None = None,
 ) -> tuple[int, ReceiptRecognitionJobResponse]:
     settings = settings or get_settings()
+    db.expire_all()
     row = db.scalar(
         select(Receipt).where(Receipt.id == receipt_id, Receipt.user_id == user_id)
     )
@@ -298,7 +323,9 @@ def get_recognition_job(
         )
 
     stale_limit_ms = max(settings.receipt_timeout_seconds + 30.0, 90.0) * 1000.0
-    if receipt_id not in _active_tasks and elapsed_ms > stale_limit_ms:
+    if receipt_id not in _active_tasks and (
+        elapsed_ms > stale_limit_ms or (state is not None and state.stage == "failed")
+    ):
         row.status = "failed"
         row.failure_code = "RECEIPT_INTERRUPTED"
         db.commit()
