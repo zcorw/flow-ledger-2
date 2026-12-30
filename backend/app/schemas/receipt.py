@@ -36,3 +36,20 @@ class ReceiptBatchDeleteRequest(BaseModel):
 class ReceiptBatchDeleteResponse(BaseModel):
     deletedCount: int
     deletedIds: list[str]
+
+
+class ReceiptJobError(BaseModel):
+    code: str
+    message: str
+
+
+class ReceiptRecognitionJobResponse(BaseModel):
+    receiptId: str
+    status: str
+    stage: str
+    stageLabel: str
+    progress: int = Field(ge=0, le=100)
+    pollIntervalMs: int = Field(default=1000, ge=0)
+    elapsedMs: int = Field(default=0, ge=0)
+    candidate: ReceiptCandidate | None = None
+    error: ReceiptJobError | None = None

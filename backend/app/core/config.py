@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     ai_api_key: SecretStr = SecretStr("")
     ocr_model: AIModel = "gemini-3.8-flash"
     voice_correction_model: AIModel = "gemini-3.8-flash"
-    receipt_timeout_seconds: float = Field(default=45, ge=1, le=50)
+    receipt_timeout_seconds: float = Field(default=90, ge=1, le=180)
     receipt_requests_per_minute: int = Field(default=6, ge=1, le=30)
     auth_mode: Literal["local", "hybrid", "oidc"] = "local"
     oidc_issuer: str = ""
